@@ -10,6 +10,8 @@
 ## Agentes do projeto (`.claude/agents/`)
 Chame pelo nome. O modelo e o esforço já estão no arquivo de cada agente, com o ID completo da versão (`claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-fable-5-2`), para não mudar sozinho quando sair versão nova (decisão 40 do `PROGRESSO.md`). Sessão principal: Opus 5.5; Fable 5.2 de advisor só nas etapas críticas. Quando o plano da etapa já diz o modelo de cada passo (ex.: `docs/09-plano-degrau-b.md` §11), vale o plano: chame o agente com aquele `model` (o passo 6 do Degrau B é escrito em Fable). Fora disso, para código de concorrência, chame o `implementador` com `model: claude-opus-5-5`; para risco de perder item, energia ou bloco, suba o esforço do `revisor` para alto.
 
+**Escada de esforço (decisão 45):** código de concorrência é escrito pelo Opus 5.5 e o Fable 5.2 revisa e orienta (não escreve horas de código). Se a entrega do Opus for reprovada na revisão, ele refaz com `effort: high`; reprovada de novo, com `effort: xhigh`. Só se for reprovada também no `xhigh` o Fable assume aquela peça. Registre cada subida no `PROGRESSO.md`. Vale também para os planos novos (Degrau C, geração em paralelo): o plano diz Opus para escrever e Fable para revisar, salvo decisão em contrário.
+
 | Agente | Modelo | Para quê |
 |---|---|---|
 | `coletor` | Haiku 5.5 | coleta e trabalho mecânico (listar, contar, extrair de log, formatar) |
