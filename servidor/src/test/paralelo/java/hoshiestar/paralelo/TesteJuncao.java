@@ -677,8 +677,84 @@ public final class TesteJuncao {
             conferir(v, caso, m, total, lt);
             v.igual(0, ((Tile) l.tile(2)).ticks, caso + ": o resto do lote nao roda em serie");
             v.igual(1, ((Tile) l.tile(1)).ticks, caso + ": o item que estava rodando nao roda de novo");
-            v.igual(m.adiadosCriados, r.adiadosAplicados, caso + ": adiados de tudo o que rodou aplicados");
+            if (fim != null) {
+                v.igual(m.adiadosCriados, r.adiadosAplicados, caso + ": adiados de tudo o que rodou aplicados");
+            } else {
+                // passo 6 (revisao do passo 4, m10): lote SEM fecho pode ter uma thread de regiao viva escrevendo nele; a
+                // juncao nao le nem aplica nada dele (os adiados ficam onde estao) e registra a falha
+                v.igual(0, r.adiadosAplicados, caso + ": nenhum adiado de lote sem fecho e aplicado (a lista pode estar sendo escrita)");
+                v.igual(0, l.aplicados(), caso + ": o cursor de adiados do lote sem fecho nao andou");
+                v.igual(1, r.lotesNaoFechados, caso + ": contado como lote nao fechado");
+                v.sim(m.adiadosCriados > 0, caso + ": o lote tinha adiados anotados (senao o caso nao prova nada)");
+            }
             v.igual(fim == Andamento.Fim.ABORTADO ? 0 : 1, r.falhas.size(), caso + ": falha registrada (menos no abortado: parada)");
+        }
+        adiadoNaJuncao(v);
+    }
+
+    /**
+     * Passo 6 (revisao do passo 4, m10): um adiado aplicado na juncao que anota OUTRO no mesmo lote (um contexto de lote
+     * ficou aberto por engano). A juncao aplica so os que existiam na entrada, registra a falha e volta: sem o limite,
+     * cada adiado aplicado anotaria o seguinte e a thread do servidor nunca sairia.
+     */
+    static void adiadoNaJuncao(Verifica v) {
+        final Lote l = new Lote(3, new Lote.Ticador() {
+            @Override
+            public boolean vivo(Object tile, boolean serie) {
+                return true;
+            }
+
+            @Override
+            public void ticar(Object tile) {
+            }
+
+            @Override
+            public String descrever(Object tile) {
+                return "tile";
+            }
+        });
+        l.adicionar("t", 5L);
+        final int[] aplicados = {0};
+        Adiado que = new Adiado() {
+            @Override
+            public void aplicar() {
+                aplicados[0]++;
+                l.adiar(this); // o contexto "ficou aberto": aplicar anota de novo
+            }
+
+            @Override
+            public String descrever() {
+                return "adiado que anota outro";
+            }
+        };
+        l.adiar(que);
+        l.adiar(que);
+        final Juncao.Resultado[] res = new Juncao.Resultado[1];
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Andamento a = new Andamento(l);
+                a.fechar(Andamento.Fim.COMPLETO, 1, null, 0, "teste");
+                List<Andamento> and = new ArrayList<Andamento>();
+                and.add(a);
+                res[0] = Juncao.juntar(and);
+            }
+        }, "juncao do teste");
+        t.setDaemon(true);
+        t.start();
+        try {
+            t.join(5000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        v.sim(!t.isAlive() && res[0] != null, "adiado que anota outro na juncao: a juncao volta (nao fica presa aplicando para sempre)");
+        if (res[0] != null) {
+            v.igual(2, aplicados[0], "adiado que anota outro: so os 2 que existiam na entrada foram aplicados");
+            v.igual(2, res[0].adiadosAplicados, "adiado que anota outro: 2 contados");
+            v.sim(res[0].falhas.size() == 1 && res[0].falhas.get(0).onde.contains("anotado durante a juncao"),
+                    "adiado que anota outro: a falha e registrada (" + res[0].falhas + ")");
+            Juncao.Resultado de_novo = Juncao.emergencia(java.util.Collections.singletonList(l));
+            v.igual(2, aplicados[0], "adiado que anota outro: uma segunda passada (emergencia) nao aplica os anotados na juncao");
         }
     }
 

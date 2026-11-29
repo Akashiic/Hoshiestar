@@ -4,12 +4,18 @@
 # TesteAdiadosJogo (ligado e desligado) e TesteFaseJogo tem de reclamar de cada um.
 #
 # Uso: python3 mutacoes-jogo.py <workspace> <pasta libraries/ de um servidor> <pasta de saida> [filtro]
-#   filtro (opcional): so os defeitos cujo nome comeca com ele (ex.: G21).
+#   filtro (opcional): so os defeitos cujo nome comeca com ele (ex.: G21, R, P).
 #   Precisa do build rapido ja feito no workspace (eclipse/cauldron/build/classes/java/main). Nunca escreve no workspace:
-#   cada defeito e compilado numa sobreposicao das classes do build dentro da pasta de saida. Leva uns 10 s por defeito.
+#   cada defeito e compilado numa sobreposicao das classes do build dentro da pasta de saida. De 5 a 60 s por defeito
+#   (os testes rodam do mais rapido ao mais lento e param no primeiro que reclama); uns 15 a 20 min ao todo.
 # Saida 0 = todos os defeitos foram pegos.
 #
-# Veio do roteiro do revisor do passo 4 (15 defeitos que escapavam de todos os testes isolados), mais os do que a
+# Passo 6: os defeitos P01 a P41 sao postos na ligacao do modo paralelo (FaseParalela, Lote, Juncao, ParaleloJogo,
+# Delegados e as guardas ativas) e tem de ser pegos por TesteFaseParalela, TesteJuncao (sem Minecraft), TesteParaleloJogo
+# (classes reais) ou TesteParaleloBytecode. Um defeito pode mexer em mais de um arquivo (lista de trocas).
+#
+# Veio do roteiro do revisor do passo 4 (15 defeitos que escapavam de todos os testes isolados), dos 12 pontos que a
+# segunda revisao achou sem teste (R01 a R34, fechados no passo 6), mais os do que a
 # revisao disse que faltava: os dois sons com entidade, evento assincrono e com ouvinte no callEvent, tick agendado em
 # chunk ausente, retorno do crash ('parar' engolido, m1) e a reconferencia forte sem olhar o chunk.
 import glob, os, shutil, subprocess, sys
@@ -32,7 +38,7 @@ M = [
  ("G08 som adiado aplicado duas vezes", "GanchosAdiados.java", "                w.playSoundEffect(x, y, z, som, vol, tom);", "                w.playSoundEffect(x, y, z, som, vol, tom);\n                w.playSoundEffect(x, y, z, som, vol, tom);"),
  ("G09 tick agendado adiado vira func_147446_b", "GanchosAdiados.java", "                w.scheduleBlockUpdateWithPriority(x, y, z, b, atraso, prioridade);", "                w.func_147446_b(x, y, z, b, atraso, prioridade);"),
  ("G10 adia tambem fora da thread do servidor", "GanchosAdiados.java", "return l != null && Thread.currentThread() == Guardas.servidor ? l : null;", "return l;"),
- ("G11 politica: parar ignorado (nunca devolve o crash)", "OrdenadaJogo.java", "            return crash(res, Registro.violacoesTick, invariante);", "            crash(res, Registro.violacoesTick, invariante);"),
+ ("G11 politica: parar ignorado (nunca devolve o crash)", "OrdenadaJogo.java", "                return crash(c);", "                crash(c);\n                return null;"),
  ("G12 juncao roda com a fase ainda MONTANDO", "OrdenadaJogo.java", "                Guardas.fase = Guardas.FECHADA; // juncao: em serie, como depois da barreira (o portao nao segura mais)\n", ""),
  ("G13 emergencia esquecida no erro nosso do despacho", "OrdenadaJogo.java", "                res = emergencia(lotes, \"erro no nosso codigo no despacho deste tick\");", "                res = new Juncao.Resultado();"),
  ("G14 callEvent sem ouvinte pulado tambem para evento assincrono", "GanchosEventos.java", "            return !e.isAsynchronous();", "            return true;"),
@@ -44,23 +50,79 @@ M = [
  ("G20 crash-report que nao monta derruba a politica (m1)", "OrdenadaJogo.java", "            e.addSuppressed(t);\n            return e;", "            throw new IllegalStateException(t);"),
  ("G21 reconferencia forte nao confere se o chunk existe", "OrdenadaJogo.java", "            if (cps == null || !cps.chunkExists(cx, cz)) {", "            if (cps == null) {"),
  ("G22 som adiado nao aplicado na juncao (lote limpo)", "GanchosAdiados.java", "                w.playRecord(disco, x, y, z);", "                // perdido"),
+ # segunda revisao do passo 4 (n2): os 12 pontos dos adaptadores que escapavam dos testes (lista do revisor, mut-rev2.py)
+ ("R01 firewall perguntado com mundo nulo", "OrdenadaJogo.java", "fw.invoke(null, te, w))", "fw.invoke(null, te, null))"),
+ ("R02 firewall ilegivel vira 'sem firewall' (fail-open)", "OrdenadaJogo.java", "            if (erro != null) {\n                throw new IllegalStateException(\"firewall presente e \" + erro);\n            }\n", ""),
+ ("R04 invariante da fase nunca conferido", "OrdenadaJogo.java", "if (!dif.isEmpty() && Registro.violacoesTick == 0) {", "if (false && !dif.isEmpty() && Registro.violacoesTick == 0) {"),
+ ("R05 erro nosso NA FASE: sem emergencia (tiles ficam sem ticar)", "OrdenadaJogo.java", "                e = emergencia(lotes, \"erro no nosso codigo na fase\");", "                e = new Juncao.Resultado();"),
+ ("R07 rebaixar nao marca a dimensao", "OrdenadaJogo.java", "        if (a == Juncao.Acao.REBAIXAR) {", "        if (false) {"),
+ ("R09 ticar do lote sem abrir o contexto do tile", "OrdenadaJogo.java", "                    GanchosParalelo.contextoTile(te.getWorldObj(), te, Guardas.regiaoAberta);", "                    // nada"),
+ ("R10 ticar do lote sem fechar o contexto do tile", "OrdenadaJogo.java", "                    GanchosParalelo.fimTileDoLote();", "                    // nada"),
+ ("R19 efeito adiado perde o jogador (vira null)", "GanchosAdiados.java", "w.playAuxSFXAtEntity(p, id, x, y, z, dado);", "w.playAuxSFXAtEntity(null, id, x, y, z, dado);"),
+ ("R27 callEvent pulado sem lote aberto (modo sombra, contexto de tile aberto)", "GanchosEventos.java", "if (!Guardas.loteAberto || quem != Guardas.SERVIDOR || ouvinte) {", "if (quem != Guardas.SERVIDOR || ouvinte) {"),
+ ("R28 callEvent pulado tambem para thread estranha", "GanchosEventos.java", "if (!Guardas.loteAberto || quem != Guardas.SERVIDOR || ouvinte) {", "if (!Guardas.loteAberto || ouvinte) {"),
+ ("R29 callEvent: erro ao ler ouvintes conta como 'sem ouvinte'", "GanchosEventos.java", "boolean ouvinte = true; // na duvida", "boolean ouvinte = false; // na duvida"),
+ ("R34 lote sujo marcado mas juncao com fase MONTANDO na emergencia", "OrdenadaJogo.java", "        GanchosParalelo.PAINEL.emergencias++;\n        Guardas.fase = Guardas.FECHADA;", "        GanchosParalelo.PAINEL.emergencias++;"),
+
+ # passo 6: a ligacao do modo paralelo. FaseParalela (sem Minecraft)
+ ("P01 pedido delegado sem declarar o monitor do gerenciador de plugins", "FaseParalela.java", "original, jogo), monitor, sujar);", "original, jogo), null, sujar);"),
+ ("P02 portao sem declarar o monitor do gerenciador de plugins", "FaseParalela.java", "int como = b.portao(monitor);", "int como = b.portao(null);"),
+ ("P03 a fase abre sem o monitor do gerenciador de plugins", "FaseParalela.java", "        if (m == null) {\n            motivo = \"monitor do gerenciador de plugins ausente", "        if (false) {\n            motivo = \"monitor do gerenciador de plugins ausente"),
+ ("P04 cache de regiao compartilhado entre as threads (m10)", "FaseParalela.java", "        if (!l.cacheOk || ch != l.cacheChave) {\n            l.cacheRegiao = mapa.regiaoDaSecao(sx, sz);\n            l.cacheChave = ch;\n            l.cacheOk = true;\n        }\n        return l.cacheRegiao;", "        if (ch != compChave) {\n            compRegiao = mapa.regiaoDaSecao(sx, sz);\n            compChave = ch;\n        }\n        return compRegiao;\n    }\n\n    private long compChave = Long.MIN_VALUE;\n    private int compRegiao;\n\n    private void semUso() {"),
+ ("P06 pedido delegado nao suja o lote da regiao alvo", "FaseParalela.java", "long[] sujar = l == null ? null : aSujar(l, op, alvo);", "long[] sujar = null;"),
+ ("P07 depois da barreira a fase das guardas continua RODANDO", "FaseParalela.java", "            Guardas.fase = Guardas.FECHADA; // juncao: em serie; o portao nao segura mais\n", ""),
+ ("P08 lote ja sujo e publicado para as threads de regiao", "FaseParalela.java", "            if (l.sujo) {\n                Andamento a = new Andamento(l);", "            if (false && l.sujo) {\n                Andamento a = new Andamento(l);"),
+ ("P09 thread que nao acabou no prazo, sem lote aberto, vira regiao suspeita", "FaseParalela.java", "if (!p.temLote || !(\"rodando\".equals(p.estado) || \"pedindo\".equals(p.estado))) {", "if (false) {"),
+ ("P10 thread de E/S de chunks espera no portao", "FaseParalela.java", "        if (ehEsDeChunks(eu)) {\n            esDeChunks(op, eu);\n            return;\n        }\n", ""),
+ ("P12 tempo do lote nao e entregue ao orcamento", "FaseParalela.java", "                    jogo.tempoDoLote(l.regiao, fe.ns);", "                    // nada"),
+ ("P13 a vez do orcamento nao e fechada antes da barreira", "FaseParalela.java", "        jogo.fecharVezDoOrcamento();\n", ""),
+ ("P14 a marca do vigia nao e posta antes da barreira", "FaseParalela.java", "        jogo.marcarVigia(limpos.isEmpty() ? MARCA_VAZIA : new NaBarreira(limpos.size()));\n", ""),
+ ("P35 pedido sem posicao nao suja os outros lotes", "FaseParalela.java", "        if (n == 0) {\n            return null;\n        }", "        if (true) {\n            return null;\n        }"),
+ ("P36 a parada nao espera os trabalhadores (prazo zero)", "FaseParalela.java", "List<Preso> presos = b.encerrar(prazoNs);", "List<Preso> presos = b.encerrar(0L);"),
+ ("P37 leitura fora do dono nunca e vista", "FaseParalela.java", "        return alvo != l.regiao;", "        return false;"),
+ ("P38 erro nosso depois da barreira derruba o resultado (a violacao some)", "FaseParalela.java", "            r.invariantes = Collections.singletonList(\"a foto dos invariantes depois da barreira falhou (\" + t.getClass().getName() + \"): conta como quebrado\");\n            erroNaVolta(\"[paralelo] erro ao conferir os invariantes depois da barreira (conta como invariante quebrado)\", t);", "            throw new IllegalStateException(t);"),
+ # Lote e Juncao (sem Minecraft)
+ ("P15 espera de teste paga em todo tile do lote", "Lote.java", "            esperou = true; // a espera de teste da regiao", "            // esperou = true; // a espera de teste da regiao"),
+ ("P16 juncao aplica os adiados de lote SEM fecho (m10)", "Juncao.java", "            Andamento.Fecho f = a.fecho();\n            if (f == null) {", "            aplicarAdiados(l, r);\n            Andamento.Fecho f = a.fecho();\n            if (f == null) {"),
+ ("P17 juncao aplica adiados sem limite (m10)", "Juncao.java", "        while (l.aplicados < limite) {", "        while (true) {"),
+ ("P18 juncao roda resto em serie numa fase abortada pela parada", "Juncao.java", "                    if (rodarResto) {", "                    if (true) {"),
+ # adaptadores do modo paralelo
+ ("P19 paralelo: os pedidos delegados nao chegam a politica", "OrdenadaJogo.java", "                c.violacoes = fr.pedidos.size();\n                c.violou = c.violacoes > 0;", "                c.violacoes = fr.pedidos.size();\n                c.violou = false;"),
+ ("P20 n1 de volta: texto de terceiros sem protecao E veredito sem rede", ["Juncao.java", "OrdenadaJogo.java"], ["(erro == null ? \"\" : \" (\" + texto(erro) + \")\")", "            try {\n                return crash(c);\n            } catch (Throwable t) {\n                return new RuntimeException(\"paralelo: \" + (falha ? \"falha\" : \"violacao\") + \" na fase e a politica e parar (o motivo nao pode ser montado: \"\n                        + t.getClass().getName() + \")\");\n            }"], ["(erro == null ? \"\" : \" (\" + erro + \")\")", "            try {\n                return crash(c);\n            } catch (Throwable t) {\n                return null;\n            }"]),
+ ("P22 paralelo: a fase nao e fechada no fim do tick", "OrdenadaJogo.java", "                    ParaleloJogo.fechar(); // JUNCAO (ou MONTANDO) -> FECHADA: sem isto a proxima fase nao abre", "                    // nada"),
+ ("P24 o ticador do paralelo trata a thread de regiao como a do servidor", "ParaleloJogo.java", "            if (Thread.currentThread() instanceof ThreadRegiao) {\n                if (Injecao.algumNoLote()) {", "            if (false) {\n                if (Injecao.algumNoLote()) {"),
+ ("P25 a regra de parada nao e aplicada no stopServer", "ParaleloJogo.java", "        List<String> suspeitas = f.parar(FaseParalela.PRAZO_DA_PARADA_NS);", "        List<String> suspeitas = new java.util.ArrayList<String>();"),
+ ("P26 guarda de escrita ou de dono nunca delega na thread de regiao", "GanchosParalelo.java", "            return ParaleloJogo.guarda(op, w, x, z);", "            return false;"),
+ ("P27 guarda de leitura de tile nunca delega", "GanchosParalelo.java", "            return ParaleloJogo.leitura(Guardas.Op.LER_TILE, w, x, z);", "            return false;"),
+ ("P28 ponto adiado roda na hora na thread de regiao", "GanchosAdiados.java", "            return ParaleloJogo.loteParaAdiar(op, w, x, z);", "            return null;"),
+ ("P29 carga de chunk ausente nao e delegada", "GanchosAdiados.java", "        return c != null ? c : Delegados.loadChunk(cps, x, z, r);", "        return c;"),
+ ("P30 ouvinte de plugin roda na thread de regiao (38f)", "GanchosEventos.java", "        fp.delegar(Guardas.Op.EVENTO_BUKKIT, null, false, 0, 0, new OpCallEvent(pm, e));\n        return true;", "        return false;"),
+ ("P31 EventBus.post roda na thread de regiao", "GanchosEventos.java", "            return fp != null && fp.guarda(Guardas.Op.EVENTO_FORGE, null, false, 0, 0, false) == FaseParalela.DELEGA;", "            return false;"),
+ ("P32 sorteio no world.rand roda na thread de regiao", "GanchosEventos.java", "            return fp != null && fp.guarda(Guardas.Op.SORTEIO, null, false, 0, 0, false) == FaseParalela.DELEGA;", "            return false;"),
+ ("P33 operacao delegada nao chama o metodo original", "Delegados.java", "            w.markTileEntityChunkModified(x, y, z, te);", "            // nada"),
+ ("P34 leitura de tile delegada com x e z trocados", "Delegados.java", "            return w.getTileEntity(x, y, z);", "            return w.getTileEntity(z, y, x);"),
+ ("P39 evento sincrono sem ouvinte vira pedido (para o mundo sem precisar)", "GanchosEventos.java", "        if (!ouvinte && sincrono) {\n            Guardas.contar(Guardas.Op.EVENTO_BUKKIT, Guardas.Res.SEGUE);\n            return true; // ninguem a chamar: o fireEvent nao faria nada\n        }\n", ""),
+ ("P40 injetar erro nao lanca", "ParaleloJogo.java", "            throw new IllegalStateException(\"hoshie paralelo injetar erro: excecao de proposito no tile \" + onde);", "            Injecao.ultimo = \"nada\";"),
+ ("P41 erro_serie nao sai do fim do laco", "GanchosParalelo.java", "            throw ParaleloJogo.erroSerie(null, \"no fim do laco em serie, antes da fase\");", "            ParaleloJogo.erroSerie(null, \"no fim do laco em serie, antes da fase\");"),
 ]
 
 
-def rodar(cp, classe, arg, cwd):
+def rodar(cp, classe, arg, cwd, jopt=None, limite=120):
     try:
-        t = subprocess.run([J8 + "java", "-cp", cp, "hoshiestar.paralelo." + classe] + arg, capture_output=True, text=True, timeout=90, cwd=cwd)
+        t = subprocess.run([J8 + "java"] + (jopt or []) + ["-cp", cp, "hoshiestar.paralelo." + classe] + arg, capture_output=True, text=True, timeout=limite, cwd=cwd)
         falhas = [l.strip() for l in (t.stdout + t.stderr).splitlines() if l.strip().startswith("FALHA")]
         return t.returncode != 0, falhas
     except subprocess.TimeoutExpired:
-        return True, ["travou (90 s)"]
+        return True, ["travou (%d s)" % limite]
 
 
 os.makedirs(OUT, exist_ok=True)
 tc = OUT + "/testes"
 shutil.rmtree(tc, ignore_errors=True)
 os.makedirs(tc)
-fontes = [W + "/src/test/java/hoshiestar/teste/Verifica.java"] + sorted(glob.glob(W + "/src/test/paralelo/jogo/**/*.java", recursive=True))
+PURO = W + "/src/test/paralelo/java/hoshiestar/paralelo/"
+fontes = [W + "/src/test/java/hoshiestar/teste/Verifica.java"] + sorted(glob.glob(W + "/src/test/paralelo/jogo/**/*.java", recursive=True)) \
+    + [PURO + n for n in ("ApoioNucleo.java", "TesteFaseParalela.java", "TesteJuncao.java", "TesteParaleloBytecode.java")]
 c = subprocess.run([J8 + "javac", "-nowarn", "-encoding", "UTF-8", "-source", "1.8", "-target", "1.8", "-cp", B + ":" + LIB, "-d", tc] + fontes, capture_output=True, text=True)
 if c.returncode != 0:
     print(c.stderr)
@@ -68,12 +130,28 @@ if c.returncode != 0:
 for d, lig in (("lig", "true"), ("des", "false")):
     os.makedirs(OUT + "/" + d, exist_ok=True)
     open(OUT + "/" + d + "/hoshiestar.yml", "w").write("paralelo:\n  ligado: " + lig + "\n")
+T = ["-Dhoshiestar.paralelo.teste=true"]
+# do mais rapido ao mais lento; para no primeiro que reclama
+TESTES = [("Fase", "TesteFaseJogo", [], "lig", None), ("Adiados", "TesteAdiadosJogo", ["true"], "lig", None),
+          ("Adiados desligado", "TesteAdiadosJogo", ["false"], "des", None), ("Juncao", "TesteJuncao", [], "lig", None),
+          ("FaseParalela", "TesteFaseParalela", [], "lig", T), ("Bytecode", "TesteParaleloBytecode", None, "lig", None),
+          ("Paralelo", "TesteParaleloJogo", [], "lig", T)]
 escaparam = 0
 M = [m for m in M if m[0].startswith(FILTRO)]
-for nome, arq, velho, novo in M:
-    src = open(SRC + arq).read()
-    if src.count(velho) != 1:
-        print(nome, "=> NAO APLICOU (%d ocorrencias): o codigo mudou, atualize o defeito" % src.count(velho))
+for nome, arqs, velhos, novos in M:
+    if isinstance(arqs, str):
+        arqs, velhos, novos = [arqs], [velhos], [novos]
+    if len(arqs) < len(velhos):
+        arqs = arqs + [arqs[-1]] * (len(velhos) - len(arqs))
+    textos, ruim = {}, None
+    for arq, velho, novo in zip(arqs, velhos, novos):
+        src = textos.get(arq) or open(SRC + arq).read()
+        if src.count(velho) != 1:
+            ruim = "%s: %d ocorrencias" % (arq, src.count(velho))
+            break
+        textos[arq] = src.replace(velho, novo)
+    if ruim:
+        print(nome, "=> NAO APLICOU (%s): o codigo mudou, atualize o defeito" % ruim)
         escaparam += 1
         continue
     ov = OUT + "/ovm"
@@ -86,21 +164,24 @@ for nome, arq, velho, novo in M:
     ms = OUT + "/msrc"
     shutil.rmtree(ms, ignore_errors=True)
     os.makedirs(ms)
-    open(ms + "/" + arq, "w").write(src.replace(velho, novo))
-    c = subprocess.run([J8 + "javac", "-nowarn", "-encoding", "UTF-8", "-source", "1.8", "-target", "1.8", "-cp", B + ":" + LIB, "-d", ov, ms + "/" + arq], capture_output=True, text=True)
+    for arq, txt in textos.items():
+        open(ms + "/" + arq, "w").write(txt)
+    c = subprocess.run([J8 + "javac", "-nowarn", "-encoding", "UTF-8", "-source", "1.8", "-target", "1.8", "-cp", B + ":" + LIB, "-d", ov] + [ms + "/" + a for a in textos], capture_output=True, text=True)
     if c.returncode != 0:
         print(nome, "=> NAO COMPILOU:", c.stderr[-300:])
         escaparam += 1
         continue
     cp = tc + ":" + ov + ":" + LIB
-    r = [("Adiados", rodar(cp, "TesteAdiadosJogo", ["true"], OUT + "/lig")),
-         ("Adiados desligado", rodar(cp, "TesteAdiadosJogo", ["false"], OUT + "/des")),
-         ("Fase", rodar(cp, "TesteFaseJogo", [], OUT + "/lig"))]
-    pegos = [(n, f) for n, (p, f) in r if p]
-    if pegos:
-        print(nome, "=> PEGO por", ", ".join(n for n, _ in pegos), "|", (pegos[0][1][0][:110] if pegos[0][1] else "saida != 0"))
+    pego = None
+    for rotulo, classe, arg, pasta, jopt in TESTES:
+        p, f = rodar(cp, classe, [ov, ov] if arg is None else arg, OUT + "/" + pasta, jopt)
+        if p:
+            pego = (rotulo, f)
+            break
+    if pego:
+        print(nome, "=> PEGO por", pego[0], "|", (pego[1][0][:110] if pego[1] else "saida != 0"), flush=True)
     else:
         escaparam += 1
-        print(nome, "=> ESCAPOU")
+        print(nome, "=> ESCAPOU", flush=True)
 print("defeitos: %d, escaparam: %d" % (len(M), escaparam))
 sys.exit(0 if escaparam == 0 else 1)

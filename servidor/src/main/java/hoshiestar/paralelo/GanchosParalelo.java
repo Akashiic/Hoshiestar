@@ -79,7 +79,10 @@ public final class GanchosParalelo {
     private static long chaveCache = Long.MIN_VALUE;
     private static int regiaoCache = -1;
     private static int erros;
-    /** Passo 4: o modo efetivo deste tick e {@code sombra_ordenada} (escrito so em {@link #abrir}). */
+    /**
+     * Passo 4: neste tick os tiles de regiao elegivel vao para lotes (modo {@code sombra_ordenada}, ou {@code paralelo} com a
+     * fase aberta). Escrito so em {@link #abrir}. Quem roda os lotes ({@code OrdenadaJogo.paralela}) e do passo 6.
+     */
     static boolean ordenada;
     /** Passo 4: o lote que a thread do servidor esta rodando em sombra_ordenada (escrito so por {@code OrdenadaJogo}). */
     static Lote loteDaVez;
@@ -102,6 +105,7 @@ public final class GanchosParalelo {
             String reb = OrdenadaJogo.rebaixado;
             if (reb != null) {
                 ordenada = false;
+                OrdenadaJogo.paralela = false;
                 PAINEL.modoEfetivo = "serie (rebaixado ate o proximo boot: " + reb + ")";
                 return; // secao 9, rebaixar: nenhuma fase abre; tudo como o original
             }
@@ -151,12 +155,26 @@ public final class GanchosParalelo {
                 PAINEL.motivo(Classificador.texto(Classificador.PORTAO) + ": " + portao.replaceAll(" \\(.*\\)$", ""), 0, 0, 0);
             }
             ordenada = Parametros.MODO_SOMBRA_ORDENADA.equals(p.modo);
+            boolean paralela = false;
+            String semFase = null;
+            if (Parametros.MODO_PARALELO.equals(p.modo)) {
+                // passo 6: a fase abre aqui, junto da classificacao (MONTANDO). Recusou (parada em curso, thread de regiao
+                // morta, monitor do gerenciador de plugins ausente): nada e despachado neste tick; tudo em serie
+                paralela = ParaleloJogo.abrir(w, m, dimIdx);
+                semFase = paralela ? null : ParaleloJogo.motivo();
+                ordenada = paralela;
+            }
+            OrdenadaJogo.paralela = paralela;
             PAINEL.lotesTick = 0;
             PAINEL.tilesLotesTick = 0;
             if (ordenada) {
                 OrdenadaJogo.novoTick(nr, dimIdx);
-                PAINEL.modoEfetivo = portao == null ? "sombra_ordenada (a thread do servidor roda os lotes sozinha, com adiados e juncao)"
-                        : "sombra_ordenada, portao fechado (tudo em serie): " + portao;
+                String nome = paralela ? "paralelo (" + p.threads + " thread(s) de regiao ticam os lotes; a thread do servidor espera na barreira)"
+                        : "sombra_ordenada (a thread do servidor roda os lotes sozinha, com adiados e juncao)";
+                PAINEL.modoEfetivo = portao == null ? nome
+                        : (paralela ? "paralelo" : "sombra_ordenada") + ", portao fechado (tudo em serie" + (paralela ? "; a fase roda vazia" : "") + "): " + portao;
+            } else if (semFase != null) {
+                PAINEL.modoEfetivo = "paralelo SEM FASE neste tick (tudo em serie, guardas contando como no sombra): " + semFase;
             } else {
                 PAINEL.modoEfetivo = portao == null ? "sombra (tudo em serie; guardas contando)" : "sombra, portao fechado: " + portao;
             }
@@ -180,6 +198,9 @@ public final class GanchosParalelo {
         if (w != mundo || Guardas.fase != Guardas.MONTANDO) {
             return false;
         }
+        if (Congelar.TESTE && ordenada && Injecao.pendente(Injecao.ERRO_SERIE)) {
+            erroSerie(te); // teste: lanca de proposito, FORA do try (e a excecao de um tile em serie com lotes ja montados)
+        }
         try {
             if (Registro.tileDaVez != null) {
                 PAINEL.contextosDescartados++; // o tile anterior nao passou por fimTile (o orcamento o pulou, ou continue)
@@ -200,6 +221,26 @@ public final class GanchosParalelo {
             erroNosso("despachar", t);
         }
         return false;
+    }
+
+    /**
+     * Teste {@code injetar erro_serie}: se este tile e de serie (nao vai para lote) e ja ha lotes montados neste tick, lanca
+     * a excecao do "tile em serie" e o laco sai sem passar pela fase (ela fica em MONTANDO, como na secao 2 do plano).
+     */
+    private static void erroSerie(TileEntity te) {
+        if (te == null || !OrdenadaJogo.temLotes()) {
+            return;
+        }
+        boolean deLote;
+        try {
+            deLote = CLASSIFICADOR.elegivel(regiaoDoBloco(te.xCoord, te.zCoord)) && LIBERADO[VisaoMinecraft.tipoDe(te)];
+        } catch (Throwable t) {
+            return;
+        }
+        if (!deLote && Injecao.tirar(Injecao.ERRO_SERIE) != 0L) {
+            throw ParaleloJogo.erroSerie(te, "num tile em serie (" + te.getClass().getName() + " em (" + te.xCoord + ", " + te.yCoord + ", "
+                    + te.zCoord + "))");
+        }
     }
 
     /** Abre o contexto "lote R" de um tile: posicao da vez, foto dos invariantes e a regiao para as guardas. */
@@ -244,6 +285,11 @@ public final class GanchosParalelo {
         if (w != mundo) {
             return;
         }
+        if (Congelar.TESTE && ordenada && OrdenadaJogo.temLotes() && Injecao.tirar(Injecao.ERRO_SERIE) != 0L) {
+            // teste: nenhum tile em serie veio depois do despacho neste tick; a excecao sai daqui, ANTES da fase (o efeito e
+            // o mesmo: o fluxo sai sem rodar os lotes e a fase fica em MONTANDO)
+            throw ParaleloJogo.erroSerie(null, "no fim do laco em serie, antes da fase");
+        }
         RuntimeException parar = null;
         try {
             if (Registro.tileDaVez != null) {
@@ -258,9 +304,22 @@ public final class GanchosParalelo {
             PAINEL.publicarSePreciso(parar != null);
         } catch (Throwable t) {
             erroNosso("fimLaco", t);
+            if (parar == null && ordenada) {
+                // revisao 2 do passo 4 (n1): um erro nosso entre o fim da fase e este ponto nao pode fazer o 'parar' sumir
+                parar = OrdenadaJogo.pararDeUltimoRecurso(t);
+            }
         }
         if (parar != null) {
             throw parar; // ao_falhar/ao_violar: parar -> o caminho de crash de hoje (crash-report e parada que salva)
+        }
+    }
+
+    /** Comeco de {@code MinecraftServer.stopServer} (MS:561): a regra de parada da secao 7 do plano. Qualquer thread; nunca lanca. */
+    public static void antesDeParar() {
+        try {
+            ParaleloJogo.antesDeParar();
+        } catch (Throwable t) {
+            // a parada do servidor nunca e atrapalhada por erro nosso
         }
     }
 
@@ -360,7 +419,7 @@ public final class GanchosParalelo {
         if (d != null) {
             return d;
         }
-        return null;
+        return ParaleloJogo.tirarSinal(); // passo 6: espera da barreira acima do aviso; thread de E/S de chunks numa guarda
     }
 
     static int regiaoDoBloco(int bx, int bz) {
@@ -374,6 +433,12 @@ public final class GanchosParalelo {
             regiaoCache = m.regiaoDaChave(ch);
         }
         return regiaoCache;
+    }
+
+    /** A regiao do bloco SEM o cache (o cache acima e so da thread do servidor). O mapa nao muda durante a fase. */
+    static int regiaoSemCache(int bx, int bz) {
+        Mapa m = mapa;
+        return m == null || dimIdx < 0 ? -1 : m.regiaoDaChave(MapaSecoes.chave(dimIdx, bx >> 8, bz >> 8));
     }
 
     private static void erroNosso(String onde, Throwable t) {
@@ -401,8 +466,12 @@ public final class GanchosParalelo {
 
     /** Conferencia comum das guardas com posicao no mundo {@code w}. */
     private static void checar(Guardas.Op op, Object w, int x, int z) {
-        if (Guardas.fase == Guardas.FECHADA) {
-            return;
+        if (Congelar.TESTE) {
+            Diagnostico.visto(op); // teste: que threads de fora chegam a cada guarda (com a fase aberta ou nao)
+        }
+        int f = Guardas.fase;
+        if (f == Guardas.FECHADA || f == Guardas.RODANDO) {
+            return; // RODANDO: quem decide e a guarda ativa (FaseParalela); este caminho usa o contexto da thread do servidor
         }
         try {
             boolean servidor = Thread.currentThread() == Guardas.servidor;
@@ -423,68 +492,107 @@ public final class GanchosParalelo {
         }
     }
 
-    public static void lerBloco(World w, int x, int z) {
-        if (Guardas.fase != Guardas.FECHADA && Guardas.regiaoAberta >= 0) {
+    // Passo 6: as guardas devolvem "delegue". Fora do modo paralelo (fase FECHADA ou MONTANDO) o caminho e o de sempre:
+    // contam e devolvem SEMPRE falso (o metodo original roda ali mesmo). So com a fase em RODANDO (valor que so a
+    // FaseParalela escreve, em volta da barreira) a decisao passa para ParaleloJogo, e so ai o resultado pode ser
+    // verdadeiro: thread de regiao com lote aberto, operacao proibida ou fora do dono. Nesse caso o patch volta com o que
+    // Delegados devolver (o metodo original, rodado na thread do servidor). Conferido no TesteParaleloBytecode.
+
+    public static boolean lerBloco(World w, int x, int z) {
+        if (Congelar.TESTE) {
+            Diagnostico.visto(Guardas.Op.LER_BLOCO);
+        }
+        int f = Guardas.fase;
+        if (f == Guardas.RODANDO) {
+            return ParaleloJogo.leitura(Guardas.Op.LER_BLOCO, w, x, z);
+        }
+        if (f != Guardas.FECHADA && Guardas.regiaoAberta >= 0) {
             checar(Guardas.Op.LER_BLOCO, w, x, z);
         }
+        return false;
     }
 
-    public static void lerTile(World w, int x, int z) {
-        if (Guardas.fase != Guardas.FECHADA && Guardas.regiaoAberta >= 0) {
+    public static boolean lerTile(World w, int x, int z) {
+        if (Congelar.TESTE) {
+            Diagnostico.visto(Guardas.Op.LER_TILE);
+        }
+        int f = Guardas.fase;
+        if (f == Guardas.RODANDO) {
+            return ParaleloJogo.leitura(Guardas.Op.LER_TILE, w, x, z);
+        }
+        if (f != Guardas.FECHADA && Guardas.regiaoAberta >= 0) {
             checar(Guardas.Op.LER_TILE, w, x, z);
         }
+        return false;
     }
 
-    public static void escreverBloco(World w, int x, int z) {
-        checar(Guardas.Op.ESCREVER_BLOCO, w, x, z);
-    }
-
-    public static void escreverMeta(World w, int x, int z) {
-        checar(Guardas.Op.ESCREVER_META, w, x, z);
-    }
-
-    public static void avisarVizinho(World w, int x, int z) {
-        checar(Guardas.Op.AVISAR_VIZINHO, w, x, z);
-    }
-
-    public static void adicionarEntidade(World w, Entity e) {
-        if (Guardas.fase != Guardas.FECHADA && e != null) {
-            checar(Guardas.Op.ADD_ENTIDADE, w, floor(e.posX), floor(e.posZ));
+    /** Guarda comum das operacoes com posicao. */
+    private static boolean guarda(Guardas.Op op, World w, int x, int z) {
+        if (Guardas.fase == Guardas.RODANDO) {
+            return ParaleloJogo.guarda(op, w, x, z);
         }
+        checar(op, w, x, z);
+        return false;
     }
 
-    public static void removerEntidade(World w, Entity e) {
+    public static boolean escreverBloco(World w, int x, int z) {
+        return guarda(Guardas.Op.ESCREVER_BLOCO, w, x, z);
+    }
+
+    public static boolean escreverMeta(World w, int x, int z) {
+        return guarda(Guardas.Op.ESCREVER_META, w, x, z);
+    }
+
+    public static boolean avisarVizinho(World w, int x, int z) {
+        return guarda(Guardas.Op.AVISAR_VIZINHO, w, x, z);
+    }
+
+    public static boolean adicionarEntidade(World w, Entity e) {
         if (Guardas.fase != Guardas.FECHADA && e != null) {
-            checar(Guardas.Op.TIRAR_ENTIDADE, w, floor(e.posX), floor(e.posZ));
+            return guarda(Guardas.Op.ADD_ENTIDADE, w, floor(e.posX), floor(e.posZ));
         }
+        return false;
     }
 
-    public static void porTile(World w, int x, int z) {
-        checar(Guardas.Op.POR_TILE, w, x, z);
+    public static boolean removerEntidade(World w, Entity e) {
+        if (Guardas.fase != Guardas.FECHADA && e != null) {
+            return guarda(Guardas.Op.TIRAR_ENTIDADE, w, floor(e.posX), floor(e.posZ));
+        }
+        return false;
     }
 
-    public static void tirarTile(World w, int x, int z) {
-        checar(Guardas.Op.TIRAR_TILE, w, x, z);
+    public static boolean porTile(World w, int x, int z) {
+        return guarda(Guardas.Op.POR_TILE, w, x, z);
     }
 
-    public static void adicionarTile(World w, TileEntity te) {
+    public static boolean tirarTile(World w, int x, int z) {
+        return guarda(Guardas.Op.TIRAR_TILE, w, x, z);
+    }
+
+    public static boolean adicionarTile(World w, TileEntity te) {
         if (Guardas.fase != Guardas.FECHADA && te != null) {
-            checar(Guardas.Op.ADD_TILE, w, te.xCoord, te.zCoord);
+            return guarda(Guardas.Op.ADD_TILE, w, te.xCoord, te.zCoord);
         }
+        return false;
     }
 
-    public static void adicionarTiles(World w) {
+    public static boolean adicionarTiles(World w) {
+        if (Guardas.fase == Guardas.RODANDO) {
+            return ParaleloJogo.guardaSemPosicao(Guardas.Op.ADD_TILES, w);
+        }
         checar(Guardas.Op.ADD_TILES, w, 0, 0);
+        return false;
     }
 
-    public static void vizinhosMarkDirty(World w, int x, int z) {
-        checar(Guardas.Op.VIZINHO_MARKDIRTY, w, x, z);
+    public static boolean vizinhosMarkDirty(World w, int x, int z) {
+        return guarda(Guardas.Op.VIZINHO_MARKDIRTY, w, x, z);
     }
 
-    public static void chunkModificado(World w, int x, int z) {
-        checar(Guardas.Op.CHUNK_MODIFICADO, w, x, z);
+    public static boolean chunkModificado(World w, int x, int z) {
+        return guarda(Guardas.Op.CHUNK_MODIFICADO, w, x, z);
     }
 
+    /** As tres guardas dos pontos adiados so contam; quem decide adiar e {@code GanchosAdiados} (fora do modo paralelo). */
     public static void avisoCliente(World w, int x, int z) {
         checar(Guardas.Op.AVISO_CLIENTE, w, x, z);
     }
@@ -497,8 +605,8 @@ public final class GanchosParalelo {
         checar(Guardas.Op.EVENTO_BLOCO, w, x, z);
     }
 
-    public static void cargaChunk(World w, int cx, int cz) {
-        checar(Guardas.Op.CARGA_CHUNK, w, cx << 4, cz << 4);
+    public static boolean cargaChunk(World w, int cx, int cz) {
+        return guarda(Guardas.Op.CARGA_CHUNK, w, cx << 4, cz << 4);
     }
 
     /** Passo 4: {@code loadChunk} com o chunk presente (sai da fila de descarga): adiado. */
@@ -506,16 +614,24 @@ public final class GanchosParalelo {
         checar(Guardas.Op.NAO_DESCARREGAR, w, cx << 4, cz << 4);
     }
 
-    public static void faltaChunk(World w, int cx, int cz) {
-        checar(Guardas.Op.FALTA_CHUNK, w, cx << 4, cz << 4);
+    public static boolean faltaChunk(World w, int cx, int cz) {
+        return guarda(Guardas.Op.FALTA_CHUNK, w, cx << 4, cz << 4);
     }
 
-    public static void salvar(World w) {
+    public static boolean salvar(World w) {
+        if (Guardas.fase == Guardas.RODANDO) {
+            return ParaleloJogo.guardaSemPosicao(Guardas.Op.SALVAR, w);
+        }
         checar(Guardas.Op.SALVAR, w, 0, 0);
+        return false;
     }
 
-    public static void salvarTudo() {
+    public static boolean salvarTudo() {
+        if (Guardas.fase == Guardas.RODANDO) {
+            return ParaleloJogo.guardaSemPosicao(Guardas.Op.SALVAR, null);
+        }
         checar(Guardas.Op.SALVAR, null, 0, 0);
+        return false;
     }
 
     static int floor(double v) {

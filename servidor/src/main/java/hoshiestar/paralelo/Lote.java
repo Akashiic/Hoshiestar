@@ -28,9 +28,13 @@ import java.util.List;
  * invalidado, com mundo). No lote que roda em serie na juncao ({@link #emSerie}), confere tambem que o tile ainda e o do
  * chunk naquela posicao. Falhou: o tile e pulado (conta em {@link #pulados}).
  *
- * <p><b>Threads.</b> No passo 4 ({@code sombra_ordenada}) tudo roda na thread do servidor. No passo 6, {@link #ticar} e
- * {@link #adiar} rodam na thread de regiao que pegou o lote, e a juncao le o lote depois da barreira (o nucleo da a
- * visibilidade: o trabalhador so soma na contagem de lotes feitos depois da ultima escrita). Sem Minecraft.
+ * <p><b>Threads.</b> No passo 4 ({@code sombra_ordenada}) tudo roda na thread do servidor. No passo 6 (modo
+ * {@code paralelo}) o lote tem UM escritor por vez: a thread do servidor ate publicar a fase (despacho, {@link #sujar},
+ * {@link #custo}, {@link #esperaNs}); depois a thread de regiao que pegou o lote ({@link #ticar}, {@link #adiar}, os
+ * cursores, o cache de regiao e o contador de leituras); e de novo a thread do servidor depois de o lote fechar (juncao).
+ * As duas passagens tem ordem garantida pelo nucleo: a fase e publicada por escrita {@code volatile} com a trava, e a
+ * juncao so le o lote depois de ler o {@code Fecho} dele (o trabalhador escreve o fecho depois da ultima escrita no
+ * lote). Nenhum campo daqui e lido por outra thread enquanto o dono escreve. Sem Minecraft.
  */
 public final class Lote implements Trabalho {
 
@@ -67,6 +71,26 @@ public final class Lote implements Trabalho {
     int pulados;
     /** Tempo dos itens rodados no contexto do lote (ns). */
     long ns;
+    /** Passo 6: tempo do resto do lote rodado em serie na juncao (ns). */
+    long nsSerie;
+    /** Passo 6: custo estimado da regiao (o tempo do orcamento), posto pela thread do servidor antes de publicar. So ordena. */
+    long custo;
+    /**
+     * Passo 6: a espera de teste da regiao ({@code hoshie regioes teste}), em ns; 0 = nenhuma. Paga uma vez por lote, no
+     * primeiro item que rodar (secao 7 do plano). Posta pela thread do servidor antes de publicar.
+     */
+    long esperaNs;
+    boolean esperou;
+    /**
+     * Passo 6: cache "secao -> regiao" das guardas, so da thread que esta ticando este lote. Fica no lote, e nao num campo
+     * estatico, porque dois trabalhadores escrevendo o mesmo par (chave, regiao) dariam a regiao de um ao outro (revisao
+     * do passo 4, m10).
+     */
+    long cacheChave;
+    int cacheRegiao = -1;
+    boolean cacheOk;
+    /** Passo 6: leituras feitas por este lote na fase (a guarda confere 1 a cada {@code leitura_amostra}). */
+    int leituras;
 
     public Lote(int regiao, Ticador ticador) {
         if (ticador == null) {
@@ -108,6 +132,21 @@ public final class Lote implements Trabalho {
         return Collections.unmodifiableList(adiados);
     }
 
+    /** Quantos adiados o lote tem anotados agora. */
+    public int nAdiados() {
+        return adiados.size();
+    }
+
+    public long nsSerie() {
+        return nsSerie;
+    }
+
+    /** Thread do servidor, antes de publicar a fase: o custo (so ordena a pega) e a espera de teste da regiao. */
+    public void orcamento(long custoNs, long esperaDeTesteNs) {
+        this.custo = custoNs < 0L ? 0L : custoNs;
+        this.esperaNs = esperaDeTesteNs < 0L ? 0L : esperaDeTesteNs;
+    }
+
     public int proximo() {
         return proximo;
     }
@@ -134,10 +173,10 @@ public final class Lote implements Trabalho {
         return tiles.size();
     }
 
-    /** O tempo do orcamento entra com o passo 6; ate la todos os lotes tem custo 0 (so ordena). */
+    /** O custo da regiao no orcamento (passo 6); 0 se ninguem informou. So ordena a pega: os mais caros primeiro. */
     @Override
     public long custo() {
-        return 0;
+        return custo;
     }
 
     /**
@@ -151,6 +190,13 @@ public final class Lote implements Trabalho {
         }
         proximo = i + 1;
         Object t = tiles.get(i);
+        if (esperaNs > 0L && !esperou) {
+            esperou = true; // a espera de teste da regiao: uma vez por lote, na thread que roda o primeiro item
+            final long fim = System.nanoTime() + esperaNs;
+            while (System.nanoTime() - fim < 0L) {
+                // espera ocupada, como a do orcamento (conta como custo da regiao)
+            }
+        }
         if (!ticador.vivo(t, emSerie)) {
             pulados++;
             return;

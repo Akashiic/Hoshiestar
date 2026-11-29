@@ -40,6 +40,9 @@ public final class Painel {
         public final long ticksComLotes, lotesTotal, tilesLotesTotal, puladosTotal, adiadosAplicadosTotal, itensEmSerieTotal,
                 lotesEmSerieTotal, lotesSujosFase, barradosNoDespacho, falhasTotal, invariantesFase, emergencias, lotesDescartados;
         public final double msLotesMedia, msJuncaoMedia, msFaseMedia;
+        /** Passo 6 (paralelo): pedidos delegados, espera da thread do servidor na barreira, despejos, threads mortas, fases abortadas. */
+        public final long violacoesFase, despejosFase, mortosFase, fasesAbortadas, fasesParalelas;
+        public final double msBarreiraMedia, msBarreiraMax;
         /** Motivos de inelegibilidade, mais comuns primeiro: {texto, contagem, x, y, z}. */
         public final List<Object[]> motivos;
 
@@ -80,6 +83,13 @@ public final class Painel {
             msLotesMedia = p.ticksComLotes == 0 ? 0 : p.nsLotesTotal / 1e6 / p.ticksComLotes;
             msJuncaoMedia = p.ticksComLotes == 0 ? 0 : p.nsJuncaoTotal / 1e6 / p.ticksComLotes;
             msFaseMedia = p.ticksComLotes == 0 ? 0 : p.nsFaseTotal / 1e6 / p.ticksComLotes;
+            violacoesFase = p.violacoesFase;
+            despejosFase = p.despejosFase;
+            mortosFase = p.mortosFase;
+            fasesAbortadas = p.fasesAbortadas;
+            fasesParalelas = p.fasesParalelas;
+            msBarreiraMedia = p.fasesParalelas == 0 ? 0 : p.nsBarreiraTotal / 1e6 / p.fasesParalelas;
+            msBarreiraMax = p.nsBarreiraMax / 1e6;
             this.motivos = motivos;
         }
     }
@@ -94,6 +104,8 @@ public final class Painel {
     long ticksComLotes, lotesTotal, tilesLotesTotal, puladosTotal, adiadosAplicadosTotal, itensEmSerieTotal, lotesEmSerieTotal,
             lotesSujosFase, barradosNoDespacho, falhasTotal, invariantesFase, emergencias, lotesDescartados, nsLotesTotal,
             nsJuncaoTotal, nsFaseTotal;
+    // passo 6 (paralelo): escritos por OrdenadaJogo, so a thread do servidor
+    long violacoesFase, despejosFase, mortosFase, fasesAbortadas, fasesParalelas, nsBarreiraTotal, nsBarreiraMax;
     private final Map<String, long[]> motivos = new HashMap<String, long[]>();
 
     private volatile Foto publicada;

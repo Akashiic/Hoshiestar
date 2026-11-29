@@ -545,6 +545,37 @@ public final class Nucleo {
         return !emCorte[idx] && !est[idx].suspensa && !suspenderTodas;
     }
 
+    /**
+     * Paralelo (Degrau B, passo 6; plano, secao 7): o tempo de um lote, medido na thread de regiao, somado na conta da regiao
+     * {@code idx} neste tick. O tempo de lote nao pode entrar pelo relogio unico de {@link #fechar} (a vez do orcamento e
+     * fechada com {@link #fimLaco} antes da barreira); entra por aqui, depois da barreira. So a thread do servidor.
+     */
+    public void tempoDeLote(int idx, long ns) {
+        if (!ativo || mapa == null || idx < 0 || idx >= est.length || ns <= 0L) {
+            return;
+        }
+        est[idx].nsTick += ns;
+    }
+
+    /** Paralelo: o custo por rodada da regiao (ns), para pegar primeiro os lotes mais caros. So ordena; 0 sem medida. So a thread do servidor. */
+    public long custoDaRegiaoNs(int idx) {
+        if (!ativo || mapa == null || idx < 0 || idx >= est.length) {
+            return 0L;
+        }
+        return (long) (est[idx].custoRodadaMs * 1e6);
+    }
+
+    /**
+     * Paralelo: a espera de teste da regiao ({@code hoshie regioes teste}), em ms; 0 = nenhuma. O tile de lote nao passa por
+     * {@link #tile}, entao a espera e paga uma vez por lote, na thread de regiao (plano, secao 7). So a thread do servidor.
+     */
+    public double esperaDeTesteMs(int idx) {
+        if (!ativo || !ferramentasTeste || mapa == null || idx < 0 || idx >= est.length) {
+            return 0.0;
+        }
+        return est[idx].esperaMs;
+    }
+
     /** A decisao da regiao de indice {@code idx} do mapa atual neste tick. */
     public boolean rodaNesteTick(int idx) {
         return idx < 0 || idx >= decisao.length || decisao[idx];

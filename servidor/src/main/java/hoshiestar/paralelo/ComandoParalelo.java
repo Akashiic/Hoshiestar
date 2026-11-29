@@ -21,14 +21,15 @@ import java.util.Locale;
  */
 public final class ComandoParalelo {
 
-    public static final String NAO_IMPLEMENTADA = "fase paralela com threads ainda nao implementada (so os modos sombra e sombra_ordenada)";
+    /** O que ainda nao existe: trocar o modo com o servidor rodando (o plano, secao 9, so deixa ir para modo mais seguro). */
+    public static final String MODO_SO_NO_BOOT = "troca de modo em execucao ainda nao implementada (o modo do hoshiestar.yml vale ate o proximo boot)";
 
     private ComandoParalelo() {
     }
 
     public static String ajuda() {
-        return "paralelo [estado|motivos [n]|modo [m]" + (Congelar.TESTE ? "|congelar [tick]|injetar quebrar [x y z]" : "")
-                + "] - fase paralela do tick (" + NAO_IMPLEMENTADA + "; estado, contadores das guardas e motivos)";
+        return "paralelo [estado|motivos [n]|modo [m]" + (Congelar.TESTE ? "|congelar [tick]|injetar quebrar [x y z]|injetar erro|erro_serie|escrever|carregar|dormir <ms>" : "")
+                + "] - fase paralela do tick (modos sombra, sombra_ordenada e paralelo; estado, contadores das guardas e motivos)";
     }
 
     public static String[] executar(String[] args) {
@@ -66,7 +67,7 @@ public final class ComandoParalelo {
         o.add("ao_falhar: " + p.aoFalhar + "; ao_violar: " + p.aoViolar + "; leitura_amostra: " + p.leituraAmostra
                 + "; aviso_espera_s: " + p.avisoEsperaS + "; sinal_ticks: " + p.sinalTicks + "; aquecimento_ticks: " + p.aquecimentoTicks);
         if (!Paralelo.aceito()) {
-            o.add("modo efetivo: nenhum (recusado: tudo como o original; veja 'hoshie paralelo motivos'); " + NAO_IMPLEMENTADA);
+            o.add("modo efetivo: nenhum (recusado: tudo como o original; veja 'hoshie paralelo motivos')");
             return;
         }
         Painel.Foto f = Painel.ATUAL.foto();
@@ -81,8 +82,8 @@ public final class ComandoParalelo {
                     f.msClassMedia, f.msClassMax, f.ticksClassificados, f.tilesNaFaseTotal));
             o.add("invariantes quebrados: " + f.invariantesQuebrados + "; contextos descartados: " + f.contextosDescartados
                     + "; lotes sujos (somados): " + f.lotesSujos + "; erros no nosso codigo: " + f.errosNossos);
-            if (Parametros.MODO_SOMBRA_ORDENADA.equals(p.modo)) {
-                o.add("sombra_ordenada, ultimo tick: lotes " + f.lotesTick + " com " + f.tilesLotesTick + " tile(s); somados: " + f.lotesTotal
+            if (Parametros.MODO_SOMBRA_ORDENADA.equals(p.modo) || Parametros.MODO_PARALELO.equals(p.modo)) {
+                o.add(p.modo + ", ultimo tick: lotes " + f.lotesTick + " com " + f.tilesLotesTick + " tile(s); somados: " + f.lotesTotal
                         + " lotes, " + f.tilesLotesTotal + " tiles, em " + f.ticksComLotes + " ticks com lotes");
                 o.add(String.format(java.util.Locale.ROOT, "  fase: %.3f ms por tick com lotes (lotes %.3f, juncao %.3f); adiados aplicados %d;"
                         + " lotes em serie na juncao %d (%d tiles); lotes sujos na fase %d; pulados na reconferencia %d; barrados pelo firewall"
@@ -107,7 +108,39 @@ public final class ComandoParalelo {
                 o.add("  " + op.name().toLowerCase(Locale.ROOT) + ": " + b + "  (" + op.texto + ")");
             }
         }
-        o.add("espera por thread, tempo da fase: " + NAO_IMPLEMENTADA + " (passo 6 do plano)");
+        if (Parametros.MODO_PARALELO.equals(p.modo)) {
+            paralelo(o, f);
+        }
+    }
+
+    /** Passo 6: os numeros da fase paralela (barreira, pedidos delegados, portao, parada). */
+    private static void paralelo(List<String> o, Painel.Foto f) {
+        FaseParalela fp = FaseParalela.atual;
+        Barreira b = fp == null ? null : fp.barreira();
+        if (b == null) {
+            o.add("fase paralela: nenhuma fase abriu ainda (as threads de regiao nascem na primeira)"
+                    + (fp != null && fp.motivo() != null ? "; ultima recusa: " + fp.motivo() : ""));
+            return;
+        }
+        o.add("fase paralela: " + b.threads() + " thread(s) de regiao [" + b.estados() + "]; estado " + b.estado() + "; fases " + b.fases()
+                + " (vazias " + b.fasesVazias() + ", esquecidas em MONTANDO " + b.fasesEsquecidas() + "); lotes publicados " + b.lotes()
+                + "; threads acordadas " + b.acordados() + (b.abortada() ? "; ABORTADA (parada do servidor)" : "")
+                + (fp.motivo() != null ? "; SEM FASE: " + fp.motivo() : ""));
+        if (f != null) {
+            o.add(String.format(java.util.Locale.ROOT, "  espera da thread do servidor na barreira: %.3f ms por fase em media, pior %.3f ms, em %d fase(s);"
+                    + " despejos (fatia de espera vencida) %d; threads de regiao mortas %d; fases abortadas %d", f.msBarreiraMedia, f.msBarreiraMax,
+                    f.fasesParalelas, f.despejosFase, f.mortosFase, f.fasesAbortadas));
+        }
+        o.add("  pedidos delegados (violacoes) " + b.pedidos() + " (aninhados " + b.pedidosAninhados() + ", fora de lugar " + (b.pedidosForaDeLugar() + fp.foraDeLugar())
+                + "); esperas no portao " + b.esperasNoPortao() + " (pela excecao do monitor " + b.passagensPeloMonitor() + "); threads de E/S de chunks"
+                + " numa guarda com a fase rodando " + fp.esDeChunksNaGuarda() + "; adiados anotados por thread de regiao " + fp.adiadosNaFase()
+                + "; leituras conferidas " + fp.leiturasConferidas());
+        o.add("  parada: com a fase rodando, o stopServer vindo de outra thread espera os trabalhadores ate " + (FaseParalela.PRAZO_DA_PARADA_NS / 1000000000L)
+                + " s antes de salvar (esse tempo conta dentro de parada.espera_salvar_segundos)"
+                + (FaseParalela.ultimaParada != null ? "; ultima parada: " + FaseParalela.ultimaParada : ""));
+        if (Congelar.TESTE) {
+            o.add("  (teste) threads que nao sao a do servidor nem de regiao e chegaram a uma guarda desde o boot: " + Diagnostico.texto());
+        }
     }
 
     private static void motivos(List<String> o, String[] args) {
@@ -157,7 +190,9 @@ public final class ComandoParalelo {
     private static void modo(List<String> o, String[] args) {
         Parametros p = Paralelo.parametros();
         if (args.length == 1) {
-            o.add("modo configurado: " + p.modo + "; modo efetivo: nenhum (" + NAO_IMPLEMENTADA + ")");
+            Painel.Foto f = Painel.ATUAL.foto();
+            o.add("modo configurado: " + p.modo + "; modo efetivo: " + (!Paralelo.aceito() ? "nenhum (recusado ou desligado)" : f == null ? p.modo + " (o laco de tiles ainda nao rodou)" : f.modoEfetivo)
+                    + "; " + MODO_SO_NO_BOOT);
             return;
         }
         String novo = args[1].toLowerCase(Locale.ROOT);
@@ -165,10 +200,10 @@ public final class ComandoParalelo {
             o.add("modo '" + args[1] + "' invalido (use sombra, sombra_ordenada ou paralelo)");
             return;
         }
-        o.add("mudar o modo em execucao: " + NAO_IMPLEMENTADA + " (nada foi mudado; o modo configurado so vale no proximo boot).");
+        o.add("mudar o modo em execucao: " + MODO_SO_NO_BOOT + " (nada foi mudado).");
     }
 
-    /** So com -Dhoshiestar.paralelo.teste=true. Passo 4: so 'quebrar' (os outros sao do passo 6). */
+    /** So com -Dhoshiestar.paralelo.teste=true. Passo 4: 'quebrar'. Passo 6: 'erro', 'erro_serie', 'escrever', 'carregar' e 'dormir'. */
     private static void injetar(List<String> o, String[] args) {
         if (args.length >= 2 && args[1].equalsIgnoreCase("quebrar")) {
             if (args.length == 2) {
@@ -184,7 +219,25 @@ public final class ComandoParalelo {
                 }
             }
         }
-        o.add("uso: hoshie paralelo injetar quebrar [x y z]   (passo 4: so 'quebrar'; os outros sao do passo 6). Ultimo: " + Injecao.ultimo());
+        if (args.length >= 2) {
+            int qual = Injecao.codigo(args[1]);
+            if (qual >= 0 && qual != Injecao.DORMIR && args.length == 2) {
+                o.add(Injecao.pedir(qual, 1L));
+                return;
+            }
+            if (qual == Injecao.DORMIR && args.length == 3) {
+                try {
+                    long ms = Long.parseLong(args[2]);
+                    if (ms >= 1L && ms <= 600000L) {
+                        o.add(Injecao.pedir(qual, ms));
+                        return;
+                    }
+                } catch (NumberFormatException e) {
+                    // cai no uso
+                }
+            }
+        }
+        o.add("uso: hoshie paralelo injetar quebrar [x y z] | erro | erro_serie | escrever | carregar | dormir <ms, 1 a 600000>. Ultimo: " + Injecao.ultimo());
     }
 
     /** So com -Dhoshiestar.paralelo.teste=true (passo 2 do plano); vale com o recurso ligado ou desligado. */

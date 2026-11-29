@@ -1,0 +1,444 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Akashic <hoshiestar@localhost>
+Date: Sat, 28 Nov 2026 21:47:46 +0000
+Subject: [PATCH 34/34] paralelo: paralelo mode in the server (region threads
+ tick the lots after the tile loop; guards return 'delegate' and the original
+ method runs on the server thread; no plugin or Forge listener on a region
+ thread; lot times go to the budget; watchdog mark; stop rule at the top of
+ stopServer; save gate; 'parar' can no longer vanish after the phase), all
+ behind Paralelo.LIGADO
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01ELhLZzamveLVoauHRY3hDN
+
+diff --git a/patches/cpw/mods/fml/common/eventhandler/EventBus.java.patch b/patches/cpw/mods/fml/common/eventhandler/EventBus.java.patch
+index dd273893..32f4dfdd 100644
+--- a/patches/cpw/mods/fml/common/eventhandler/EventBus.java.patch
++++ b/patches/cpw/mods/fml/common/eventhandler/EventBus.java.patch
+@@ -42,7 +42,7 @@
+ -        try
+ -        {
+ -            for (; index < listeners.length; index++)
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosEventos.eventoForge(); // Hoshiestar - paralelo: guarda de evento do Forge (sombra: so conta)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosEventos.eventoForge()) return hoshiestar.paralelo.GanchosEventos.postDelegado(this, event); // Hoshiestar - paralelo: guarda de evento do Forge (sombra: so conta; paralelo, thread de regiao: o post roda na thread do servidor)
+ +        if (MinecraftServer.serverStarted && Timings.isTimingsEnabled()) { //Only use timings after the startup and if Timings is Enabled.
+ +            Timing eventTiming = CrucibleTimings.getEventTiming(event);
+ +            eventTiming.startTiming();
+diff --git a/patches/net/minecraft/network/NetHandlerPlayServer.java.patch b/patches/net/minecraft/network/NetHandlerPlayServer.java.patch
+index 147e9e9d..326915d0 100644
+--- a/patches/net/minecraft/network/NetHandlerPlayServer.java.patch
++++ b/patches/net/minecraft/network/NetHandlerPlayServer.java.patch
+@@ -611,7 +611,7 @@
+  
+      public void sendPacket(final Packet p_147359_1_)
+      {
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosEventos.pacote(); // Hoshiestar - paralelo: guarda de pacote (sombra: so conta)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosEventos.pacote()) { hoshiestar.paralelo.Delegados.sendPacket(this, p_147359_1_); return; } // Hoshiestar - paralelo: guarda de pacote (sombra: so conta; paralelo, thread de regiao: pedido delegado)
+          if (p_147359_1_ instanceof S02PacketChat)
+          {
+              S02PacketChat s02packetchat = (S02PacketChat)p_147359_1_;
+diff --git a/patches/net/minecraft/server/MinecraftServer.java.patch b/patches/net/minecraft/server/MinecraftServer.java.patch
+index 1ec86b01..ebe2d447 100644
+--- a/patches/net/minecraft/server/MinecraftServer.java.patch
++++ b/patches/net/minecraft/server/MinecraftServer.java.patch
+@@ -379,7 +379,7 @@
+          this.clearCurrentTask();
+      }
+  
+-@@ -292,46 +513,88 @@
++@@ -292,46 +513,91 @@
+      {
+          this.currentTask = null;
+          this.percentDone = 0;
+@@ -387,9 +387,11 @@
+      }
+  
+ -    protected void saveAllWorlds(boolean p_71267_1_)
+++    public void hoshieSalvarTudo(boolean hoshieQuieto) throws MinecraftException { this.saveAllWorlds(hoshieQuieto); } // Hoshiestar - paralelo: ponte publica para o pedido delegado de salvamento (o metodo abaixo e protected)
+++
+ +    protected void saveAllWorlds(boolean p_71267_1_) throws MinecraftException   // CraftBukkit - added throws
+      {
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.salvarTudo(); // Hoshiestar - paralelo: guarda de salvamento (sombra: so conta)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosParalelo.salvarTudo()) { hoshiestar.paralelo.Delegados.saveAllWorlds(this, p_71267_1_); return; } // Hoshiestar - paralelo: guarda de salvamento (sombra: so conta; paralelo: thread de fora espera no portao; thread de regiao: pedido delegado)
+          if (!this.worldIsBeingDeleted)
+          {
+ -            WorldServer[] aworldserver = this.worldServers;
+@@ -464,6 +466,7 @@
+ +        boolean hoshieOk = false;
+ +        try
+ +        {
+++        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.antesDeParar(); // Hoshiestar - paralelo: parada com a fase aberta (antes de desligar plugins e de qualquer salvamento): fase esquecida em MONTANDO e descartada; fase rodando (parada vinda de outra thread) e abortada e os trabalhadores sao esperados por um prazo fixo; nunca lanca
+ +        // Hoshiestar end
+          if (!this.worldIsBeingDeleted && Loader.instance().hasReachedState(LoaderState.SERVER_STARTED) && !serverStopped) // make sure the save is valid and we don't save twice
+          {
+@@ -480,7 +483,7 @@
+              if (this.func_147137_ag() != null)
+              {
+                  this.func_147137_ag().terminateEndpoints();
+-@@ -347,7 +610,14 @@
++@@ -347,7 +613,14 @@
+              if (this.worldServers != null)
+              {
+                  logger.info("Saving worlds");
+@@ -496,7 +499,7 @@
+  
+                  for (int i = 0; i < this.worldServers.length; ++i)
+                  {
+-@@ -368,6 +638,24 @@
++@@ -368,6 +641,24 @@
+                  this.usageSnooper.stopSnooper();
+              }
+          }
+@@ -521,7 +524,7 @@
+      }
+  
+      public boolean isServerRunning()
+-@@ -380,8 +668,16 @@
++@@ -380,8 +671,16 @@
+          this.serverRunning = false;
+      }
+  
+@@ -538,7 +541,7 @@
+          try
+          {
+              if (this.startServer())
+-@@ -392,45 +688,58 @@
++@@ -392,45 +691,58 @@
+                  this.field_147147_p.func_151315_a(new ChatComponentText(this.motd));
+                  this.field_147147_p.func_151321_a(new ServerStatusResponse.MinecraftProtocolVersionIdentifier("1.7.10", 5));
+                  this.func_147138_a(this.field_147147_p);
+@@ -624,7 +627,7 @@
+                  FMLCommonHandler.instance().handleServerStopping();
+                  FMLCommonHandler.instance().expectServerStopped(); // has to come before finalTick to avoid race conditions
+              }
+-@@ -448,6 +757,14 @@
++@@ -448,6 +760,14 @@
+          catch (Throwable throwable1)
+          {
+              logger.error("Encountered an unexpected exception", throwable1);
+@@ -639,7 +642,7 @@
+              CrashReport crashreport = null;
+  
+              if (throwable1 instanceof ReportedException)
+-@@ -477,6 +794,7 @@
++@@ -477,6 +797,7 @@
+          {
+              try
+              {
+@@ -647,7 +650,7 @@
+                  this.stopServer();
+                  this.serverStopped = true;
+              }
+-@@ -486,6 +804,16 @@
++@@ -486,6 +807,16 @@
+              }
+              finally
+              {
+@@ -664,7 +667,7 @@
+                  FMLCommonHandler.instance().handleServerStopped();
+                  this.serverStopped = true;
+                  this.systemExitNow();
+-@@ -497,6 +825,11 @@
++@@ -497,6 +828,11 @@
+      {
+          File file1 = this.getFile("server-icon.png");
+  
+@@ -676,7 +679,7 @@
+          if (file1.isFile())
+          {
+              ByteBuf bytebuf = Unpooled.buffer();
+-@@ -532,8 +865,21 @@
++@@ -532,8 +868,21 @@
+  
+      public void tick()
+      {
+@@ -698,7 +701,7 @@
+          ++this.tickCounter;
+  
+          if (this.startProfiling)
+-@@ -562,11 +908,18 @@
++@@ -562,11 +911,18 @@
+              this.field_147147_p.func_151318_b().func_151330_a(agameprofile);
+          }
+  
+@@ -719,7 +722,7 @@
+              this.theProfiler.endSection();
+          }
+  
+-@@ -575,80 +928,171 @@
++@@ -575,80 +931,171 @@
+          this.theProfiler.endSection();
+          this.theProfiler.startSection("snooper");
+  
+@@ -899,7 +902,7 @@
+  
+              worldTickTimes.get(id)[this.tickCounter % 100] = System.nanoTime() - j;
+          }
+-@@ -656,15 +1100,23 @@
++@@ -656,15 +1103,23 @@
+          this.theProfiler.endStartSection("dim_unloading");
+          DimensionManager.unloadWorlds(worldTickTimes);
+          this.theProfiler.endStartSection("connection");
+@@ -923,7 +926,7 @@
+  
+          this.theProfiler.endSection();
+      }
+-@@ -699,6 +1151,13 @@
++@@ -699,6 +1154,13 @@
+  
+      public WorldServer worldServerForDimension(int p_71218_1_)
+      {
+@@ -937,7 +940,7 @@
+          WorldServer ret = DimensionManager.getWorld(p_71218_1_);
+          if (ret == null)
+          {
+-@@ -784,13 +1243,14 @@
++@@ -784,13 +1246,14 @@
+  
+      public List getPossibleCompletions(ICommandSender p_71248_1_, String p_71248_2_)
+      {
+@@ -956,7 +959,7 @@
+  
+              if (list != null)
+              {
+-@@ -798,40 +1258,25 @@
++@@ -798,40 +1261,25 @@
+  
+                  while (iterator.hasNext())
+                  {
+@@ -1005,7 +1008,7 @@
+      }
+  
+      public static MinecraftServer getServer()
+-@@ -1034,7 +1479,7 @@
++@@ -1034,7 +1482,7 @@
+  
+      public boolean isServerInOnlineMode()
+      {
+@@ -1014,7 +1017,7 @@
+      }
+  
+      public void setOnlineMode(boolean p_71229_1_)
+-@@ -1124,7 +1569,7 @@
++@@ -1124,7 +1572,7 @@
+  
+      public NetworkSystem func_147137_ag()
+      {
+@@ -1023,7 +1026,7 @@
+      }
+  
+      @SideOnly(Side.CLIENT)
+-@@ -1257,10 +1702,14 @@
++@@ -1257,10 +1705,14 @@
+      @SideOnly(Side.SERVER)
+      public static void main(String[] p_main_0_)
+      {
+@@ -1038,7 +1041,7 @@
+              boolean flag = true;
+              String s = null;
+              String s1 = ".";
+-@@ -1356,16 +1805,34 @@
++@@ -1356,16 +1808,34 @@
+              {
+                  dedicatedserver.setGuiEnabled();
+              }
+@@ -1079,7 +1082,7 @@
+          }
+          catch (Exception exception)
+          {
+-@@ -1400,15 +1867,70 @@
++@@ -1400,15 +1870,70 @@
+      @SideOnly(Side.SERVER)
+      public String getPlugins()
+      {
+@@ -1155,7 +1158,7 @@
+      }
+  
+      @SideOnly(Side.SERVER)
+-@@ -1455,9 +1977,213 @@
++@@ -1455,9 +1980,213 @@
+          return this.serverStopped;
+      }
+  
+diff --git a/patches/net/minecraft/world/World.java.patch b/patches/net/minecraft/world/World.java.patch
+index 42b9b2bd..62bcdb0d 100644
+--- a/patches/net/minecraft/world/World.java.patch
++++ b/patches/net/minecraft/world/World.java.patch
+@@ -517,7 +517,7 @@
+      public Block getBlock(int p_147439_1_, int p_147439_2_, int p_147439_3_)
+      {
+ +        if (hoshiestar.observador.Observador.ATIVO) hoshiestar.observador.GanchosObservador.lerBloco(this, p_147439_1_, p_147439_3_); // Hoshiestar - observador: leitura de bloco (so conta se cruza secao; sem origem so conta por contexto)
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.lerBloco(this, p_147439_1_, p_147439_3_); // Hoshiestar - paralelo: guarda de leitura (sombra: so conta leitura fora do dono)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosParalelo.lerBloco(this, p_147439_1_, p_147439_3_)) return hoshiestar.paralelo.Delegados.getBlock(this, p_147439_1_, p_147439_2_, p_147439_3_); // Hoshiestar - paralelo: guarda de leitura (sombra: so conta leitura fora do dono; paralelo: leitura fora do dono, numa thread de regiao, roda na thread do servidor)
+ +        // Cauldron start - tree generation
+ +        if (this.worldChangeHolder.isCapturing())
+ +        {
+@@ -601,7 +601,7 @@
+      public boolean setBlock(int p_147465_1_, int p_147465_2_, int p_147465_3_, Block p_147465_4_, int p_147465_5_, int p_147465_6_)
+      {
+ +        if (hoshiestar.observador.Observador.ATIVO) hoshiestar.observador.GanchosObservador.escreverBloco(this, p_147465_1_, p_147465_3_); // Hoshiestar - observador: escrita de bloco (as outras sobrecargas e setBlockToAir passam por aqui)
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.escreverBloco(this, p_147465_1_, p_147465_3_); // Hoshiestar - paralelo: guarda de escrita de bloco (sombra: so conta)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosParalelo.escreverBloco(this, p_147465_1_, p_147465_3_)) return hoshiestar.paralelo.Delegados.setBlock(this, p_147465_1_, p_147465_2_, p_147465_3_, p_147465_4_, p_147465_5_, p_147465_6_); // Hoshiestar - paralelo: guarda de escrita de bloco (sombra: so conta; paralelo, thread de regiao: pedido delegado, o metodo roda na thread do servidor)
+ +        // Cauldron start - tree generation
+ +        if (this.worldChangeHolder.isCapturing())
+ +        {
+@@ -674,7 +674,7 @@
+      public boolean setBlockMetadataWithNotify(int p_72921_1_, int p_72921_2_, int p_72921_3_, int p_72921_4_, int p_72921_5_)
+      {
+ +        if (hoshiestar.observador.Observador.ATIVO) hoshiestar.observador.GanchosObservador.escreverMeta(this, p_72921_1_, p_72921_3_); // Hoshiestar - observador: escrita de metadado
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.escreverMeta(this, p_72921_1_, p_72921_3_); // Hoshiestar - paralelo: guarda de escrita de metadado (sombra: so conta)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosParalelo.escreverMeta(this, p_72921_1_, p_72921_3_)) return hoshiestar.paralelo.Delegados.setBlockMetadataWithNotify(this, p_72921_1_, p_72921_2_, p_72921_3_, p_72921_4_, p_72921_5_); // Hoshiestar - paralelo: guarda de escrita de metadado (sombra: so conta; paralelo, thread de regiao: pedido delegado)
+          if (p_72921_1_ >= -30000000 && p_72921_3_ >= -30000000 && p_72921_1_ < 30000000 && p_72921_3_ < 30000000)
+          {
+              if (p_72921_2_ < 0)
+@@ -712,7 +712,7 @@
+      public void notifyBlockOfNeighborChange(int p_147460_1_, int p_147460_2_, int p_147460_3_, final Block p_147460_4_)
+      {
+ +        if (hoshiestar.observador.Observador.ATIVO) hoshiestar.observador.GanchosObservador.avisarVizinho(this, p_147460_1_, p_147460_3_); // Hoshiestar - observador: alcance da atualizacao de vizinho
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.avisarVizinho(this, p_147460_1_, p_147460_3_); // Hoshiestar - paralelo: guarda de aviso a vizinho (sombra: so conta)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosParalelo.avisarVizinho(this, p_147460_1_, p_147460_3_)) { hoshiestar.paralelo.Delegados.notifyBlockOfNeighborChange(this, p_147460_1_, p_147460_2_, p_147460_3_, p_147460_4_); return; } // Hoshiestar - paralelo: guarda de aviso a vizinho (sombra: so conta; paralelo, thread de regiao: pedido delegado)
+          if (!this.isRemote)
+          {
+              Block block = this.getBlock(p_147460_1_, p_147460_2_, p_147460_3_);
+@@ -823,7 +823,7 @@
+ +    public boolean addEntity(Entity p_72838_1_, SpawnReason spawnReason) // Changed signature, added SpawnReason
+ +    {
+ +        if (hoshiestar.observador.Observador.ATIVO) hoshiestar.observador.GanchosObservador.adicionarEntidade(this, p_72838_1_); // Hoshiestar - observador: entidade criada (spawnEntityInWorld passa por aqui)
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.adicionarEntidade(this, p_72838_1_); // Hoshiestar - paralelo: guarda de entidade criada (sombra: so conta)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosParalelo.adicionarEntidade(this, p_72838_1_)) return hoshiestar.paralelo.Delegados.addEntity(this, p_72838_1_, spawnReason); // Hoshiestar - paralelo: guarda de entidade criada (sombra: so conta; paralelo, thread de regiao: pedido delegado)
+ +        if (!p_72838_1_.entityAllowedToSpawn()) return false; // Cauldron
+          // do not drop any items while restoring blocksnapshots. Prevents dupes
+          if (!this.isRemote && (p_72838_1_ == null || (p_72838_1_ instanceof net.minecraft.entity.item.EntityItem && this.restoringBlockSnapshots))) return false;
+@@ -950,7 +950,7 @@
+      public void removeEntity(Entity p_72900_1_)
+      {
+ +        if (hoshiestar.observador.Observador.ATIVO) hoshiestar.observador.GanchosObservador.removerEntidade(this, p_72900_1_); // Hoshiestar - observador: entidade removida
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.removerEntidade(this, p_72900_1_); // Hoshiestar - paralelo: guarda de entidade removida (sombra: so conta)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosParalelo.removerEntidade(this, p_72900_1_)) { hoshiestar.paralelo.Delegados.removeEntity(this, p_72900_1_); return; } // Hoshiestar - paralelo: guarda de entidade removida (sombra: so conta; paralelo, thread de regiao: pedido delegado)
+          if (p_72900_1_.riddenByEntity != null)
+          {
+              p_72900_1_.riddenByEntity.mountEntity((Entity)null);
+@@ -1301,7 +1301,7 @@
+      {
+ -        List dest = field_147481_N ? addedTileEntityList : loadedTileEntityList;
+ -        for(TileEntity entity : (Collection<TileEntity>)p_147448_1_)
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.adicionarTiles(this); // Hoshiestar - paralelo: guarda de tiles na lista (sombra: so conta)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosParalelo.adicionarTiles(this)) { hoshiestar.paralelo.Delegados.func_147448_a(this, p_147448_1_); return; } // Hoshiestar - paralelo: guarda de tiles na lista (sombra: so conta; paralelo, thread de regiao: pedido delegado)
+ +        // Cauldron start
+ +        Collection dest = field_147481_N ? addedTileEntityList : loadedTileEntityList; // List -> Collection for CB loadedTileEntityList type change
+ +        if (hoshiestar.observador.Observador.ATIVO) hoshiestar.observador.ListaObservada.mundo(); // Hoshiestar - observador: o World pondo os tiles do chunk na lista
+@@ -1391,7 +1391,7 @@
+  
+      public TileEntity getTileEntity(int p_147438_1_, int p_147438_2_, int p_147438_3_)
+      {
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.lerTile(this, p_147438_1_, p_147438_3_); // Hoshiestar - paralelo: guarda de leitura de tile (sombra: so conta leitura fora do dono)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosParalelo.lerTile(this, p_147438_1_, p_147438_3_)) return hoshiestar.paralelo.Delegados.getTileEntity(this, p_147438_1_, p_147438_2_, p_147438_3_); // Hoshiestar - paralelo: guarda de leitura de tile (sombra: so conta leitura fora do dono; paralelo: leitura fora do dono, numa thread de regiao, roda na thread do servidor)
+          if (p_147438_2_ >= 0 && p_147438_2_ < 256)
+          {
+              TileEntity tileentity = null;
+@@ -1424,7 +1424,7 @@
+      public void setTileEntity(int p_147455_1_, int p_147455_2_, int p_147455_3_, TileEntity p_147455_4_)
+      {
+ +        if (hoshiestar.observador.Observador.ATIVO) hoshiestar.observador.GanchosObservador.porTile(this, p_147455_1_, p_147455_3_); // Hoshiestar - observador: tile posto
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.porTile(this, p_147455_1_, p_147455_3_); // Hoshiestar - paralelo: guarda de tile posto (sombra: so conta)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosParalelo.porTile(this, p_147455_1_, p_147455_3_)) { hoshiestar.paralelo.Delegados.setTileEntity(this, p_147455_1_, p_147455_2_, p_147455_3_, p_147455_4_); return; } // Hoshiestar - paralelo: guarda de tile posto (sombra: so conta; paralelo, thread de regiao: pedido delegado)
+          if (p_147455_4_ == null || p_147455_4_.isInvalid())
+          {
+              return;
+@@ -1450,7 +1450,7 @@
+      public void removeTileEntity(int p_147475_1_, int p_147475_2_, int p_147475_3_)
+      {
+ +        if (hoshiestar.observador.Observador.ATIVO) hoshiestar.observador.GanchosObservador.removerTile(this, p_147475_1_, p_147475_3_); // Hoshiestar - observador: tile removido
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.tirarTile(this, p_147475_1_, p_147475_3_); // Hoshiestar - paralelo: guarda de tile removido (sombra: so conta)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosParalelo.tirarTile(this, p_147475_1_, p_147475_3_)) { hoshiestar.paralelo.Delegados.removeTileEntity(this, p_147475_1_, p_147475_2_, p_147475_3_); return; } // Hoshiestar - paralelo: guarda de tile removido (sombra: so conta; paralelo, thread de regiao: pedido delegado)
+          Chunk chunk = getChunkFromChunkCoords(p_147475_1_ >> 4, p_147475_3_ >> 4);
+ +        TileEntity te = chunk.getTileEntityUnsafe(p_147475_1_ & 15, p_147475_2_, p_147475_3_ & 15);
+ +        if(te != null)
+@@ -1667,7 +1667,7 @@
+  
+      public void markTileEntityChunkModified(int p_147476_1_, int p_147476_2_, int p_147476_3_, TileEntity p_147476_4_)
+      {
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.chunkModificado(this, p_147476_1_, p_147476_3_); // Hoshiestar - paralelo: guarda de dono (sombra: so conta fora do dono)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosParalelo.chunkModificado(this, p_147476_1_, p_147476_3_)) { hoshiestar.paralelo.Delegados.markTileEntityChunkModified(this, p_147476_1_, p_147476_2_, p_147476_3_, p_147476_4_); return; } // Hoshiestar - paralelo: guarda de dono (sombra: so conta fora do dono; paralelo, thread de regiao, fora do dono: pedido delegado)
+          if (this.blockExists(p_147476_1_, p_147476_2_, p_147476_3_))
+          {
+              this.getChunkFromBlockCoords(p_147476_1_, p_147476_3_).setChunkModified();
+@@ -1795,7 +1795,7 @@
+  
+      public void func_147453_f(int p_147453_1_, int p_147453_2_, int p_147453_3_, Block p_147453_4_)
+      {
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.vizinhosMarkDirty(this, p_147453_1_, p_147453_3_); // Hoshiestar - paralelo: guarda de dono dos vizinhos do markDirty (sombra: so conta fora do dono)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosParalelo.vizinhosMarkDirty(this, p_147453_1_, p_147453_3_)) { hoshiestar.paralelo.Delegados.func_147453_f(this, p_147453_1_, p_147453_2_, p_147453_3_, p_147453_4_); return; } // Hoshiestar - paralelo: guarda de dono dos vizinhos do markDirty (sombra: so conta fora do dono; paralelo, thread de regiao, fora do dono: pedido delegado)
+          for (ForgeDirection dir : ForgeDirection.VALID_DIRECTIONS)
+          {
+              int i1 = p_147453_1_ + dir.offsetX;
+@@ -1806,7 +1806,7 @@
+ -        List dest = field_147481_N ? addedTileEntityList : loadedTileEntityList;
+ -        if(entity.canUpdate())
+ +        if (hoshiestar.observador.Observador.ATIVO) hoshiestar.observador.GanchosObservador.adicionarTile(this, entity); // Hoshiestar - observador: tile adicionado a lista do mundo
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.adicionarTile(this, entity); // Hoshiestar - paralelo: guarda de tile na lista (sombra: so conta)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosParalelo.adicionarTile(this, entity)) { hoshiestar.paralelo.Delegados.addTileEntity(this, entity); return; } // Hoshiestar - paralelo: guarda de tile na lista (sombra: so conta; paralelo, thread de regiao: pedido delegado)
+ +        Collection dest = field_147481_N ? addedTileEntityList : loadedTileEntityList; // Cauldron - List -> Collection for CB loadedTileEntityList type change
+ +        if (hoshiestar.observador.Observador.ATIVO) hoshiestar.observador.ListaObservada.mundo(); // Hoshiestar - observador: addTileEntity pondo o tile na lista
+ +        if (CauldronHooks.canUpdate(entity))
+diff --git a/patches/net/minecraft/world/WorldServer.java.patch b/patches/net/minecraft/world/WorldServer.java.patch
+index 4b9bb71f..a9f5b77f 100644
+--- a/patches/net/minecraft/world/WorldServer.java.patch
++++ b/patches/net/minecraft/world/WorldServer.java.patch
+@@ -737,7 +737,7 @@
+  
+      public void saveAllChunks(boolean p_73044_1_, IProgressUpdate p_73044_2_) throws MinecraftException
+      {
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.salvar(this); // Hoshiestar - paralelo: guarda de salvamento (sombra: so conta)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosParalelo.salvar(this)) { hoshiestar.paralelo.Delegados.saveAllChunks(this, p_73044_1_, p_73044_2_); return; } // Hoshiestar - paralelo: guarda de salvamento (sombra: so conta; paralelo: thread de fora espera no portao; thread de regiao: pedido delegado)
+          if (this.chunkProvider.canSave())
+          {
+              if (p_73044_2_ != null)
+diff --git a/patches/net/minecraft/world/gen/ChunkProviderServer.java.patch b/patches/net/minecraft/world/gen/ChunkProviderServer.java.patch
+index 49ff59ec..5559c2da 100644
+--- a/patches/net/minecraft/world/gen/ChunkProviderServer.java.patch
++++ b/patches/net/minecraft/world/gen/ChunkProviderServer.java.patch
+@@ -186,7 +186,7 @@
+ -        long k = ChunkCoordIntPair.chunkXZ2Int(par1, par2);
+ -        this.chunksToUnload.remove(Long.valueOf(k));
+ -        Chunk chunk = (Chunk)this.loadedChunkHashMap.getValueByKey(k);
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosAdiados.naoDescarregar(this, par1, par2, runnable)) return this.loadedChunkHashMap_KC.rawThermos().get(par1, par2); // Hoshiestar - paralelo: guarda de carga de chunk (sombra: so conta); chunk presente com lote aberto (sombra_ordenada): a saida da fila de descarga e adiada para a juncao; sem variavel local nova
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosAdiados.naoDescarregar(this, par1, par2, runnable)) return hoshiestar.paralelo.GanchosAdiados.chunkDaGuarda(this, par1, par2, runnable); // Hoshiestar - paralelo: guarda de carga de chunk (sombra: so conta); chunk presente com lote aberto: a saida da fila de descarga e adiada e o chunk presente e devolvido; paralelo, thread de regiao, chunk ausente: a carga roda na thread do servidor (pedido delegado)
+ +        this.chunksToUnload.remove(par1, par2);
+ +        Chunk chunk = this.loadedChunkHashMap_KC.rawThermos().get(par1,par2); //Thermos replacement
+ +        boolean newChunk = false;
+@@ -296,7 +296,7 @@
+ +
+ +        // CraftBukkit start
+ +        Chunk chunk = (Chunk) this.loadedChunkHashMap_KC.rawThermos().get(p_73154_1_, p_73154_2_);
+-+        if (chunk == null && hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.faltaChunk(this.worldObj, p_73154_1_, p_73154_2_); // Hoshiestar - paralelo: guarda de chunk pedido e nao carregado (sombra: so conta)
+++        if (chunk == null && hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosParalelo.faltaChunk(this.worldObj, p_73154_1_, p_73154_2_)) return hoshiestar.paralelo.Delegados.provideChunk(this, p_73154_1_, p_73154_2_); // Hoshiestar - paralelo: guarda de chunk pedido e nao carregado (sombra: so conta; paralelo, thread de regiao: pedido delegado)
+ +        chunk = chunk == null ? (shouldLoadChunk() ? this.loadChunk(p_73154_1_, p_73154_2_) : this.defaultEmptyChunk) : chunk; // Cauldron handle forge server tick events and load the chunk within 5 seconds of the world being loaded (for chunk loaders)
+ +
+ +        if (chunk == this.defaultEmptyChunk)
+diff --git a/patches/org/bukkit/plugin/SimplePluginManager.java.patch b/patches/org/bukkit/plugin/SimplePluginManager.java.patch
+index 67e2562e..d89c4572 100644
+--- a/patches/org/bukkit/plugin/SimplePluginManager.java.patch
++++ b/patches/org/bukkit/plugin/SimplePluginManager.java.patch
+@@ -41,7 +41,7 @@
+       * @param event Event details
+       */
+      public void callEvent(Event event) {
+-+        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosEventos.eventoBukkit(event)) return; // Hoshiestar - paralelo: guarda de evento do Bukkit (sombra: so conta; antes de qualquer synchronized); sombra_ordenada com lote aberto e sem ouvinte: volta sem entrar no synchronized (efeito igual)
+++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosEventos.eventoBukkit(this, event)) return; // Hoshiestar - paralelo: guarda de evento do Bukkit (sombra: so conta; antes de qualquer synchronized); com lote aberto e evento sincrono sem ouvinte, volta aqui (o fireEvent nao teria ninguem a chamar); paralelo, thread de regiao, evento com ouvinte: o callEvent roda na thread do servidor (nenhum ouvinte de plugin em thread de regiao)
+          if (event.isAsynchronous()) {
+              if (Thread.holdsLock(this)) {
+                  throw new IllegalStateException(event.getEventName() + " cannot be triggered asynchronously from inside synchronized code.");
+diff --git a/src/main/java/thermos/thermite/ThermiteRandom.java b/src/main/java/thermos/thermite/ThermiteRandom.java
+index a058d93d..bb07602e 100644
+--- a/src/main/java/thermos/thermite/ThermiteRandom.java
++++ b/src/main/java/thermos/thermite/ThermiteRandom.java
+@@ -118,7 +118,7 @@ public class ThermiteRandom extends Random {
+      * @return
+      */
+     public int next(int nbits) {
+-        if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosEventos.sorteio(this); // Hoshiestar - paralelo: guarda de sorteio no world.rand do mundo da fase (sombra: so conta)
++        if (hoshiestar.paralelo.Paralelo.LIGADO && hoshiestar.paralelo.GanchosEventos.sorteio(this)) return hoshiestar.paralelo.GanchosEventos.sorteioDelegado(this, nbits); // Hoshiestar - paralelo: guarda de sorteio no world.rand do mundo da fase (sombra: so conta; paralelo, thread de regiao: o sorteio roda na thread do servidor)
+         long x = seed;
+         x ^= (x << 21);
+         x ^= (x >>> 35);

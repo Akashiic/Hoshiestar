@@ -83,6 +83,7 @@ public final class TesteAdiadosJogo {
         ws.playBroadcastSound(1013, 1, 2, 3, 0);
         ws.playAuxSFXAtEntity(null, 2001, 5, 6, 7, 99);
         ws.playAuxSFX(1000, 8, 9, 10, 1); // passa por playAuxSFXAtEntity: um adiado so
+        ws.playAuxSFXAtEntity(jogador, 2002, 11, 12, 13, 14); // com jogador: o adiado tem de guardar o jogador (revisao 2 do passo 4, R19)
         ws.destroyBlockInWorldPartially(42, 1, 2, 3, 7);
         ws.addBlockEvent(3, 4, 5, bloco, 1, 2);
         ws.addBlockEvent(3, 4, 5, bloco, 1, 2); // repetido: a deduplicacao do original
@@ -92,7 +93,7 @@ public final class TesteAdiadosJogo {
         ws.scheduleBlockUpdate(100, 3, 100, bloco, 5); // chunk (6, 6) ausente: o original nao agenda
         ws.func_147446_b(6, 7, 8, bloco, 5, 0);
         ws.func_147446_b(200, 3, 200, bloco, 5, 2); // chunk ausente: este metodo agenda assim mesmo
-        return 20;
+        return 21;
     }
 
     static String estado() throws Exception {
@@ -173,7 +174,7 @@ public final class TesteAdiadosJogo {
         int n = chamar();
         String ref = estado();
         System.out.println("  referencia: " + ref);
-        v.igual(12, REG.size(), "fase fechada: os 12 avisos ao cliente rodam na hora");
+        v.igual(13, REG.size(), "fase fechada: os 13 avisos ao cliente rodam na hora");
         v.sim(ref.contains("100,3,100") == false && ref.contains("200,3,200@5p2"),
                 "fase fechada: scheduleBlockUpdate em chunk ausente nao agenda; func_147446_b agenda");
         fila.add(0, 0);
@@ -368,8 +369,68 @@ public final class TesteAdiadosJogo {
         soltarMonitor();
         d4.t.join(5000);
         v.sim(d4.voltou && d4.erro == null, "callEvent sem lote: volta quando o monitor e solto");
+        // ---- revisao 2 do passo 4 (n2): tres pontos do callEvent que nenhum teste pegava
+        // D5 (R27). modo sombra: contexto de tile aberto (regiao da vez), mas NENHUM lote aberto: nunca pula o monitor
+        Guardas.fase = Guardas.MONTANDO;
+        Guardas.regiaoAberta = 1;
+        segurarMonitor();
+        Chamada d5 = chamarComoServidor(new EventoSemOuvinte(), 700);
+        v.sim(!d5.voltou, "callEvent sem ouvinte no modo sombra (contexto de tile aberto, sem lote): espera o monitor, como o original");
+        soltarMonitor();
+        d5.t.join(5000);
+        v.sim(d5.voltou && d5.erro == null, "callEvent no modo sombra: volta quando o monitor e solto");
+        Guardas.regiaoAberta = -1;
+        // D6 (R28). lote aberto pela thread do servidor; quem chama e OUTRA thread: nunca pula o monitor
+        Guardas.servidor = Thread.currentThread();
+        OrdenadaJogo.CONTEXTO.abrir(new Lote(0, OrdenadaJogo.TICADOR));
+        segurarMonitor();
+        Chamada d6 = chamarComoEstranha(new EventoSemOuvinte(), 700);
+        v.sim(!d6.voltou, "callEvent sem ouvinte vindo de thread estranha, com lote aberto pela thread do servidor: espera o monitor (nao e pulado)");
+        soltarMonitor();
+        d6.t.join(5000);
+        v.sim(d6.voltou && d6.erro == null, "callEvent de thread estranha: volta quando o monitor e solto");
+        // D7 (R29). lote aberto, evento cuja lista de ouvintes nao pode ser lida: conta como "tem ouvinte" (nunca pula)
+        long violAntes = Guardas.contagem(Guardas.Op.EVENTO_BUKKIT, Guardas.Res.VIOLACAO);
+        segurarMonitor();
+        Chamada d7 = chamarComoServidor(new EventoIlegivel(), 700);
+        v.sim(!d7.voltou, "callEvent com lista de ouvintes ilegivel, lote aberto: espera o monitor (na duvida, tem ouvinte)");
+        soltarMonitor();
+        d7.t.join(5000);
+        v.sim(d7.voltou && d7.erro instanceof IllegalStateException, "callEvent ilegivel: o fireEvent original rodou e lancou o erro do evento (" + d7.erro + ")");
+        if (ligado) {
+            v.igual(violAntes + 1, Guardas.contagem(Guardas.Op.EVENTO_BUKKIT, Guardas.Res.VIOLACAO),
+                    "callEvent ilegivel dentro do lote: contado como violacao (evento com ouvinte)");
+        }
+        OrdenadaJogo.CONTEXTO.fechar();
         Guardas.servidor = servidorAntes;
         Guardas.fase = Guardas.FECHADA;
+    }
+
+    /** Chama callEvent numa thread nova que NAO e a thread do servidor. */
+    static Chamada chamarComoEstranha(final Event e, long esperaMs) throws InterruptedException {
+        final Chamada c = new Chamada();
+        c.t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    spm.callEvent(e);
+                } catch (Throwable x) {
+                    c.erro = x;
+                }
+                c.voltou = true;
+            }
+        }, "thread estranha do teste");
+        c.t.start();
+        c.t.join(esperaMs);
+        return c;
+    }
+
+    /** Evento cuja lista de ouvintes nao pode ser lida. */
+    public static class EventoIlegivel extends Event {
+        @Override
+        public HandlerList getHandlers() {
+            throw new IllegalStateException("lista de ouvintes ilegivel");
+        }
     }
 
     static Plugin plugin() {

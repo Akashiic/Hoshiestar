@@ -96,11 +96,6 @@ public final class Recusas {
         if (modoValido && p.modo.equals(Parametros.MODO_PARALELO) && !f.chunkmapCache4Seguro) {
             r.add("modo 'paralelo' exige chunkmap.cache4Seguro: true (correcao H01 do cache de 4 chunks)");
         }
-        if (modoValido && p.modo.equals(Parametros.MODO_PARALELO)) {
-            // Hoshiestar passo 4: sombra e sombra_ordenada existem; paralelo (trabalhadores de verdade) vem no passo 6
-            r.add("modo 'paralelo' ainda nao implementado neste jar (so 'sombra' e '" + Parametros.MODO_SOMBRA_ORDENADA
-                    + "'; paralelo vem no passo 6 do plano)");
-        }
         if (!f.jogoConferido) {
             r.add(FATOS_NAO_CONFERIDOS);
         } else if (f.dimensoes == null) {

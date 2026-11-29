@@ -129,7 +129,7 @@ public final class TesteRecusas {
         return r;
     }
 
-    /** Passo 3 e 4: modo ainda nao implementado, recusas novas da decisao 39c e fatos nao lidos (39d). */
+    /** Passos 3, 4 e 6: os tres modos, recusas novas da decisao 39c e fatos nao lidos (39d). */
     static void recusasPasso3() {
         Recusas.Fatos f = bons();
         f.paradaLigada = true;
@@ -137,8 +137,17 @@ public final class TesteRecusas {
         v.sim(Recusas.avaliar(true, com("sombra", 0, 3, ""), f).isEmpty(), "sombra com tudo certo: aceito");
         // passo 4: sombra_ordenada existe (com a parada ligada); so paralelo ainda nao
         v.sim(Recusas.avaliar(true, com("sombra_ordenada", 0, 3, ""), f).isEmpty(), "sombra_ordenada com parada e tudo certo: aceito (passo 4)");
+        // passo 6: o modo paralelo existe; exige a parada (decisao 38c) e a correcao H01 (decisao 39b)
         List<String> rp = Recusas.avaliar(true, com("paralelo", 0, 3, ""), f);
-        v.sim(rp.size() == 1 && rp.get(0).contains("'paralelo' ainda nao implementado"), "modo paralelo ainda nao existe: recusa " + rp);
+        v.sim(rp.isEmpty(), "modo paralelo com parada, H01 e tudo certo: aceito (passo 6) " + rp);
+        f.paradaLigada = false;
+        rp = Recusas.avaliar(true, com("paralelo", 0, 3, ""), f);
+        v.sim(rp.size() == 1 && rp.get(0).contains("'paralelo' exige parada.ligado"), "modo paralelo sem parada: recusa (decisao 38c) " + rp);
+        f.paradaLigada = true;
+        f.chunkmapCache4Seguro = false;
+        rp = Recusas.avaliar(true, com("paralelo", 0, 3, ""), f);
+        v.sim(rp.size() == 1 && rp.get(0).contains("cache4Seguro"), "modo paralelo sem a correcao H01: recusa (decisao 39b) " + rp);
+        f.chunkmapCache4Seguro = true;
         f.paradaLigada = false;
         List<String> ro = Recusas.avaliar(true, com("sombra_ordenada", 0, 3, ""), f);
         v.sim(ro.size() == 1 && ro.get(0).contains("exige parada.ligado"), "sombra_ordenada sem parada: recusa (decisao 38c) " + ro);

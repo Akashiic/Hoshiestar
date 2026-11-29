@@ -17,10 +17,10 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Porta de entrada do recurso {@code paralelo} (Degrau B: fase paralela sincronizada com barreira). Ate o passo 4: o
- * interruptor, as recusas (com os fatos do jogo coletados no boot), o comando, o modo {@code sombra} (classificacao e
- * guardas que so contam, em {@code GanchosParalelo}) e o modo {@code sombra_ordenada} (a thread do servidor roda os lotes
- * sozinha, com adiados e juncao); nenhuma thread de regiao roda tile ainda.
+ * Porta de entrada do recurso {@code paralelo} (Degrau B: fase paralela sincronizada com barreira): o interruptor, as
+ * recusas (com os fatos do jogo coletados no boot), o comando, o modo {@code sombra} (classificacao e guardas que so
+ * contam, em {@code GanchosParalelo}), o modo {@code sombra_ordenada} (a thread do servidor roda os lotes sozinha, com
+ * adiados e juncao) e, do passo 6, o modo {@code paralelo} (threads de regiao ticam os lotes; {@code FaseParalela}).
  *
  * <p>Esta classe nao cita o Minecraft nem o Bukkit (e carregada ate pelo {@code FMLCommonHandler}, cedo no boot).
  */
@@ -155,6 +155,8 @@ public final class Paralelo {
         return "ligado no config, modo " + params.modo + ", sem recusa; classes efetivas " + classesEfetivas()
                 + (Parametros.MODO_SOMBRA_ORDENADA.equals(params.modo)
                         ? " (a thread do servidor roda os lotes sozinha, com adiados e juncao; nenhuma thread de regiao)"
-                        : " (tudo em serie, as guardas so contam)");
+                        : Parametros.MODO_PARALELO.equals(params.modo)
+                                ? " (" + params.threads + " thread(s) de regiao ticam os lotes; a thread do servidor espera na barreira e atende os pedidos delegados)"
+                                : " (tudo em serie, as guardas so contam)");
     }
 }

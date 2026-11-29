@@ -31,6 +31,12 @@ public final class Guardas {
 
     /** Estados da fase vistos pelas guardas (os de {@code Fase} sao do nucleo e so valem a partir do passo 6). */
     public static final int FECHADA = 0, MONTANDO = 1;
+    /**
+     * Passo 6 (modo {@code paralelo}): os lotes estao publicados e as threads de regiao ticam; a thread do servidor esta na
+     * barreira. So {@link FaseParalela} escreve este valor, em volta de {@code Barreira.rodar}. Com ele as guardas mudam de
+     * "contar" para "agir": violacao vira pedido delegado, thread estranha espera no portao.
+     */
+    public static final int RODANDO = 2;
 
     /** Quem chama. */
     public static final int SERVIDOR = 0, REGIAO = 1, ESTRANHA = 2;

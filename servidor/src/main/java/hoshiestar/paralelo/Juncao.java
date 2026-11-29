@@ -64,9 +64,10 @@ public final class Juncao {
             this.descricao = descricao;
         }
 
+        /** Nunca lanca: o {@code toString} da excecao e codigo de terceiros e pode lancar (revisao 2 do passo 4, n1). */
         @Override
         public String toString() {
-            return onde + ": " + descricao + (erro == null ? "" : " (" + erro + ")");
+            return onde + ": " + descricao + (erro == null ? "" : " (" + texto(erro) + ")");
         }
     }
 
@@ -85,18 +86,30 @@ public final class Juncao {
 
     /** A juncao normal: decide o resto de cada lote pelo {@link Andamento.Fecho} dele. */
     public static Resultado juntar(List<Andamento> andamentos) {
+        return juntar(andamentos, true);
+    }
+
+    /**
+     * A juncao. {@code rodarResto} falso (passo 6: a fase foi ABORTADA pela parada do servidor, que ja esta salvando em
+     * outra thread): so aplica os adiados do que rodou; nenhum tile roda mais, nem o resto de lote sujo, nem o lote que
+     * sobrou sem comecar (secao 7 do plano: "ninguem pega outro tile").
+     */
+    public static Resultado juntar(List<Andamento> andamentos, boolean rodarResto) {
         List<Andamento> ord = new ArrayList<Andamento>(andamentos);
         Collections.sort(ord, Andamento.POR_CHAVE);
         Resultado r = new Resultado();
         for (Andamento a : ord) {
             Lote l = (Lote) a.trabalho;
-            aplicarAdiados(l, r);
+            // O fecho e lido ANTES de qualquer campo do lote (revisao do passo 4, m10): e a escrita do fecho, feita pelo
+            // trabalhador depois da ultima escrita dele no lote, que da a esta thread a visao do que ele escreveu. Lote sem
+            // fecho pode ter um trabalhador vivo escrevendo: a juncao nao le nem toca nada dele (nem os adiados).
             Andamento.Fecho f = a.fecho();
             if (f == null) {
                 r.lotesNaoFechados++;
-                r.falhas.add(new Falha(l, l.proximo, null, "lote nao fechado", l.toString()));
+                r.falhas.add(new Falha(l, -1, null, "lote nao fechado", "lote da regiao " + l.regiao + " (nada dele foi lido nem aplicado)"));
                 continue;
             }
+            aplicarAdiados(l, r);
             switch (f.fim) {
                 case COMPLETO:
                 case ABORTADO:
@@ -110,7 +123,9 @@ public final class Juncao {
                 case SUJO:
                 case SOBROU:
                 default:
-                    rodarEmSerie(l, Math.max(f.feitos, l.proximo), r);
+                    if (rodarResto) {
+                        rodarEmSerie(l, Math.max(f.feitos, l.proximo), r);
+                    }
                     break;
             }
         }
@@ -132,11 +147,18 @@ public final class Juncao {
         return r;
     }
 
+    /**
+     * Aplica os adiados que o lote tinha NA ENTRADA (revisao do passo 4, m10). Um adiado aplicado nao pode anotar outro:
+     * a juncao roda com o contexto fechado. Se mesmo assim a lista cresceu (um contexto ficou aberto por engano), os novos
+     * nao sao aplicados (sem o limite, cada um anotaria o seguinte e a thread do servidor nunca sairia daqui) e a juncao
+     * registra a falha.
+     */
     private static void aplicarAdiados(Lote l, Resultado r) {
-        while (true) {
+        final int limite = l.nAdiados();
+        while (l.aplicados < limite) {
             try {
                 if (!l.aplicarProximo()) {
-                    return;
+                    break;
                 }
                 r.adiadosAplicados++;
             } catch (Throwable t) {
@@ -150,6 +172,12 @@ public final class Juncao {
                 r.falhas.add(new Falha(l, -1, t, "adiado", d));
             }
         }
+        int sobra = l.nAdiados() - limite;
+        if (sobra > 0) {
+            l.aplicados = l.nAdiados(); // nunca serao aplicados: nao sobra nada para uma segunda chamada repetir
+            r.falhas.add(new Falha(l, -1, null, "adiado anotado durante a juncao", sobra + " operacao(oes) anotada(s) no lote da regiao "
+                    + l.regiao + " enquanto a juncao aplicava os adiados dele (contexto de lote aberto na juncao); nao aplicadas"));
+        }
     }
 
     private static void rodarEmSerie(Lote l, int de, Resultado r) {
@@ -158,14 +186,31 @@ public final class Juncao {
         }
         r.lotesEmSerie++;
         l.emSerie = true;
-        for (int i = de; i < l.tamanho(); i++) {
-            try {
-                l.ticar(i);
-                r.itensEmSerie++;
-            } catch (Throwable t) {
-                r.falhas.add(new Falha(l, i, t, "tile (em serie, na juncao)", descrever(l, i)));
-                return;
+        final long t0 = System.nanoTime();
+        try {
+            for (int i = de; i < l.tamanho(); i++) {
+                try {
+                    l.ticar(i);
+                    r.itensEmSerie++;
+                } catch (Throwable t) {
+                    r.falhas.add(new Falha(l, i, t, "tile (em serie, na juncao)", descrever(l, i)));
+                    return;
+                }
             }
+        } finally {
+            l.nsSerie += System.nanoTime() - t0; // passo 6: o tempo do resto em serie tambem vai para a conta da regiao
+        }
+    }
+
+    /** O texto de um objeto de terceiros sem nunca lancar (o {@code toString} dele pode estar quebrado). */
+    public static String texto(Object o) {
+        if (o == null) {
+            return "null";
+        }
+        try {
+            return String.valueOf(o);
+        } catch (Throwable t) {
+            return o.getClass().getName() + " (toString lancou " + t.getClass().getName() + ")";
         }
     }
 
@@ -178,8 +223,11 @@ public final class Juncao {
      * guarda ou invariante da fase quebrado segue {@code ao_violar}. Qualquer "parar" vence.
      */
     public static Acao decidir(Resultado r, boolean violou, boolean invarianteQuebrado, String aoFalhar, String aoViolar) {
-        boolean falha = r != null && r.temFalha();
-        boolean viol = violou || invarianteQuebrado;
+        return decidir(r != null && r.temFalha(), violou || invarianteQuebrado, aoFalhar, aoViolar);
+    }
+
+    /** A mesma politica, com os dois fatos ja apurados (so compara textos do config: nao chama codigo de terceiros). */
+    public static Acao decidir(boolean falha, boolean viol, String aoFalhar, String aoViolar) {
         if ((falha && !Parametros.REBAIXAR.equals(aoFalhar)) || (viol && !Parametros.REBAIXAR.equals(aoViolar))) {
             return Acao.PARAR; // so "rebaixar" escrito por extenso rebaixa; qualquer outro valor para (o mais seguro)
         }

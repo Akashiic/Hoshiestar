@@ -34,6 +34,12 @@
 #      nas classes REAIS do build rapido, sem subir o servidor. Fontes em src/test/paralelo/jogo/ (citam o Minecraft: nao
 #      entram na compilacao "sem Minecraft" acima). Precisam do build rapido e de HOSHIE_LIBS (todas as bibliotecas do
 #      servidor); sem eles, PULADOS com aviso. A prova deles (defeitos de proposito) e mutacoes-jogo.py, nesta pasta.
+#   3e. passo 6: TesteFaseParalela (sem Minecraft: os casos do nucleo do passo 5 repetidos com FaseParalela, Lote, Juncao e
+#      Guardas, ligados ao jogo so pela interface Jogo: fase vazia, cada lote uma vez, adiados no lote da propria thread,
+#      cache de regiao por lote, erro, lote que dorme, pedido delegado em todas as variantes, portao com e sem o monitor do
+#      gerenciador de plugins, thread de E/S de chunks, parada com e sem trabalhador preso) e TesteParaleloJogo (classes
+#      REAIS do build rapido: threads de regiao ticando lotes, pedidos delegados pelos metodos do jogo, nenhum ouvinte de
+#      plugin em thread de regiao, o 'parar' que nunca some, os injetar, a regra de parada com o prazo fixo de 10 s).
 #   3b. TesteCongelar (passo 2; duas vezes, com e sem -Dhoshiestar.paralelo.teste=true): a ferramenta de teste
 #      'hoshie paralelo congelar <tick>' (recusa sem a propriedade, tick que ja passou, troca de pedido, congela uma vez no
 #      tick pedido); o TesteParaleloBytecode confere o gancho no MinecraftServer atras de Congelar.TESTE.
@@ -95,11 +101,12 @@ echo "[paralelo] saida: $OUT"
 
 rm -rf "$OUT/paralelo-classes"; mkdir -p "$OUT/paralelo-classes"
 # so o que NAO cita o Minecraft nem o Bukkit (ficam de fora os adaptadores: ComandoParaleloJogo, GanchosParalelo,
-# GanchosEventos, ColetaFatosJogo e, do passo 4, OrdenadaJogo e GanchosAdiados; o TesteParaleloBytecode os confere no build rapido)
+# GanchosEventos, ColetaFatosJogo, do passo 4, OrdenadaJogo e GanchosAdiados, e do passo 6, ParaleloJogo e Delegados; o
+# TesteParaleloBytecode os confere no build rapido)
 FONTES=$( (cd "$W/src/main/java" && find io/github/crucible/util/config -name '*.java'
           ls hoshiestar/Hoshiestar.java hoshiestar/api/*.java hoshiestar/config/*.java \
              hoshiestar/embutidos/*.java hoshiestar/embutidos/asm/*.java
-          ls hoshiestar/paralelo/*.java | grep -v -e ComandoParaleloJogo -e GanchosParalelo -e GanchosEventos -e ColetaFatosJogo -e OrdenadaJogo -e GanchosAdiados) \
+          ls hoshiestar/paralelo/*.java | grep -v -e ComandoParaleloJogo -e GanchosParalelo -e GanchosEventos -e ColetaFatosJogo -e OrdenadaJogo -e GanchosAdiados -e ParaleloJogo -e Delegados) \
           | sort | sed "s|^|$W/src/main/java/|")
 "$J8/bin/javac" -nowarn -encoding UTF-8 -source 1.8 -target 1.8 -cp "$CP" -d "$OUT/paralelo-classes" \
   $FONTES "$W/src/test/java/hoshiestar/teste/Verifica.java" $(find "$W/src/test/paralelo/java" -name '*.java' | sort)
@@ -126,7 +133,7 @@ if [[ -f "$CLASSES_BUILD/hoshiestar/paralelo/OrdenadaJogo.class" && -n "${HOSHIE
 fi
 rodar_jogo() {
   local java="$1" pasta="$2" classe="$3" t0=$SECONDS; shift 3
-  if (cd "$JOGO/$pasta" && "$java" -cp "$JOGO/classes:$CLASSES_BUILD:$LIBS_JOGO" "$classe" "$@"); then :; else falhas=$((falhas + 1)); echo "[paralelo] FALHOU: $classe $* ($java)"; fi
+  if (cd "$JOGO/$pasta" && "$java" ${JOPT_JOGO:-} -cp "$JOGO/classes:$CLASSES_BUILD:$LIBS_JOGO" "$classe" "$@"); then :; else falhas=$((falhas + 1)); echo "[paralelo] FALHOU: $classe $* ($java)"; fi
   echo "[paralelo] $classe $* ($java): $((SECONDS - t0)) s"
 }
 for java in "${JDKS[@]}"; do
@@ -162,9 +169,13 @@ for java in "${JDKS[@]}"; do
     rodar_jogo "$java" ligado hoshiestar.paralelo.TesteAdiadosJogo true
     rodar_jogo "$java" desligado hoshiestar.paralelo.TesteAdiadosJogo false
     rodar_jogo "$java" ligado hoshiestar.paralelo.TesteFaseJogo
+    # passo 6: o modo paralelo de ponta a ponta (threads de regiao, pedidos delegados pelos metodos do jogo, parada)
+    JOPT_JOGO="-Dhoshiestar.paralelo.teste=true" rodar_jogo "$java" ligado hoshiestar.paralelo.TesteParaleloJogo
   else
     echo "[paralelo] AVISO: TesteAdiadosJogo e TesteFaseJogo PULADOS (precisam do build rapido em $CLASSES_BUILD e de HOSHIE_LIBS=<pasta libraries/ de um servidor>)"
   fi
+  # passo 6: os casos do nucleo repetidos com as classes ligadas ao jogo por interface (FaseParalela, Lote, Juncao, Guardas)
+  JOPT="${JOPT:-} -Dhoshiestar.teste.completo=$COMPLETO -Dhoshiestar.paralelo.teste=true" rodar "$java" hoshiestar.paralelo.TesteFaseParalela
   JOPT="${JOPT:-} -Dhoshiestar.teste.completo=$COMPLETO" rodar "$java" hoshiestar.paralelo.TesteNucleoCasos
   JOPT="${JOPT:-} -Dhoshiestar.teste.completo=$COMPLETO" rodar "$java" hoshiestar.paralelo.TesteNucleoCarga
   JOPT="${JOPT:-} -Dhoshiestar.teste.completo=$COMPLETO" rodar "$java" hoshiestar.paralelo.TesteNucleoSonda

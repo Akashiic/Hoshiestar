@@ -225,8 +225,9 @@ public final class TesteParaleloConfig {
             c.paralelo_modo = "paralelo";
             Recursos.limparParaTeste();
             RegistroParalelo.registrar(c, Correcoes.global());
-            v.sim(Paralelo.motivos().size() == 4 && !Paralelo.aceito() && Paralelo.motivos().get(2).contains("ainda nao implementado"),
-                    "modo paralelo sem parada e sem H01: duas recusas, a do modo ainda nao implementado (passo 3) e a dos fatos do jogo " + Paralelo.motivos());
+            v.sim(Paralelo.motivos().size() == 3 && !Paralelo.aceito() && Paralelo.motivos().get(0).contains("exige parada.ligado")
+                    && Paralelo.motivos().get(1).contains("cache4Seguro"),
+                    "modo paralelo sem parada e sem H01: as duas recusas dele e a dos fatos do jogo (passo 6: o modo existe) " + Paralelo.motivos());
             c.paralelo_modo = "sombra";
             Recursos.limparParaTeste();
             RegistroParalelo.registrar(c, Correcoes.global());
@@ -256,7 +257,7 @@ public final class TesteParaleloConfig {
 
     static void comando(Verifica v, boolean ligado) {
         String e = String.join("\n", ComandoParalelo.executar(new String[0]));
-        v.sim(ligado ? e.contains(ComandoParalelo.NAO_IMPLEMENTADA) : e.contains("desligado"), "sem argumento = estado: ligado diz '" + ComandoParalelo.NAO_IMPLEMENTADA + "', desligado diz 'desligado'");
+        v.sim(ligado ? e.contains("modo efetivo: nenhum (recusado") : e.contains("desligado"), "sem argumento = estado: ligado e recusado diz 'modo efetivo: nenhum (recusado', desligado diz 'desligado'");
         v.igual(e, String.join("\n", ComandoParalelo.executar(new String[] {"ESTADO"})), "estado (maiuscula tambem)");
         v.sim(e.contains(ligado ? "modo configurado: sombra" : "paralelo.ligado: false"), "estado traz o modo (ligado) ou a dica (desligado)");
         String m = String.join("\n", ComandoParalelo.executar(new String[] {"motivos"}));
@@ -267,9 +268,9 @@ public final class TesteParaleloConfig {
         String md = String.join("\n", ComandoParalelo.executar(new String[] {"modo"}));
         v.sim(md.contains("modo configurado:"), "modo sem argumento mostra o modo");
         String mp = String.join("\n", ComandoParalelo.executar(new String[] {"modo", "paralelo"}));
-        v.sim(mp.contains(ComandoParalelo.NAO_IMPLEMENTADA) && mp.contains("nada foi mudado"), "modo paralelo: nao implementado, nada mudou");
+        v.sim(mp.contains(ComandoParalelo.MODO_SO_NO_BOOT) && mp.contains("nada foi mudado"), "modo paralelo: a troca em execucao nao existe, nada mudou");
         v.sim(String.join("\n", ComandoParalelo.executar(new String[] {"modo", "xyz"})).contains("invalido"), "modo xyz: invalido");
         v.sim(String.join("\n", ComandoParalelo.executar(new String[] {"congelar"})).startsWith("uso:"), "subcomando desconhecido (e os de teste ainda nao existem): uso");
-        v.sim(ComandoParalelo.ajuda().contains(ComandoParalelo.NAO_IMPLEMENTADA), "ajuda diz que a fase nao existe");
+        v.sim(ComandoParalelo.ajuda().contains("sombra, sombra_ordenada e paralelo"), "ajuda cita os tres modos");
     }
 }

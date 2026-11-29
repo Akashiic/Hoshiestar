@@ -49,7 +49,9 @@ public final class TesteParaleloBytecode {
         "Painel", "Painel$Foto",
         // passo 4: lote, adiados, sombra_ordenada e juncao
         "Adiado", "Lote", "Lote$Ticador", "Ordenada", "Ordenada$Contexto", "Ordenada$1", "Juncao", "Juncao$Acao", "Juncao$Falha",
-        "Juncao$Resultado", "Juncao$1", "Injecao"};
+        "Juncao$Resultado", "Juncao$1", "Injecao",
+        // passo 6: a fase paralela ligada ao jogo por interface (o jogo so entra pelo Jogo)
+        "Jogo", "FaseParalela", "FaseParalela$1", "FaseParalela$Delegada", "FaseParalela$Regioes", "FaseParalela$Resultado", "FaseParalela$NaBarreira", "Diagnostico"};
 
     /** Classes do jogo (no build rapido) que chamam o paralelo, e so elas. */
     static final List<String> CITAM = java.util.Arrays.asList("cpw/mods/fml/common/FMLCommonHandler.class",
@@ -200,6 +202,249 @@ public final class TesteParaleloBytecode {
         congelar(v, build);
         atrasDoInterruptor(v, build);
         sombraSoLe(v, build);
+        guardasAtivas(v, build);
+    }
+
+    /** O que as operacoes delegadas e o adaptador do modo paralelo (passo 6) podem chamar no jogo. Nomes MCP. */
+    static final java.util.Set<String> PARALELO = new java.util.HashSet<String>(java.util.Arrays.asList(
+        // as operacoes delegadas: o proprio metodo original, um por classe Op
+        "net/minecraft/world/World.getBlock", "net/minecraft/world/World.getTileEntity", "net/minecraft/world/World.setBlock",
+        "net/minecraft/world/World.setBlockMetadataWithNotify", "net/minecraft/world/World.notifyBlockOfNeighborChange",
+        "net/minecraft/world/World.addEntity", "net/minecraft/world/World.removeEntity", "net/minecraft/world/World.func_147448_a",
+        "net/minecraft/world/World.setTileEntity", "net/minecraft/world/World.removeTileEntity",
+        "net/minecraft/world/World.markTileEntityChunkModified", "net/minecraft/world/World.func_147453_f",
+        "net/minecraft/world/World.addTileEntity", "net/minecraft/world/WorldServer.saveAllChunks",
+        "net/minecraft/server/MinecraftServer.hoshieSalvarTudo", "net/minecraft/world/gen/ChunkProviderServer.loadChunk",
+        "net/minecraft/world/gen/ChunkProviderServer.provideChunk", "net/minecraft/network/NetHandlerPlayServer.sendPacket",
+        "org/bukkit/plugin/PluginManager.callEvent", "cpw/mods/fml/common/eventhandler/EventBus.post", "thermos/thermite/ThermiteRandom.next",
+        // ParaleloJogo: o tick do tile, o monitor, a thread principal, e os 'injetar' de teste
+        "net/minecraft/tileentity/TileEntity.updateEntity", "net/minecraft/tileentity/TileEntity.getWorldObj",
+        "net/minecraft/tileentity/TileEntity.func_145828_a", "org/bukkit/Bukkit.getServer", "org/bukkit/Bukkit.isPrimaryThread",
+        "org/bukkit/Server.getPluginManager", "net/minecraft/world/World.getSpawnPoint", "net/minecraft/world/World.getBlockMetadata",
+        "net/minecraft/world/gen/ChunkProviderServer.chunkExists", "net/minecraft/crash/CrashReport.makeCrashReport",
+        "net/minecraft/crash/CrashReport.makeCategory", "net/minecraft/util/ReportedException.<init>"));
+
+    /** O contexto da thread do servidor (um valor so): nenhum caminho de thread de regiao pode le-lo nem escreve-lo (m10). */
+    static final java.util.Set<String> SO_DO_SERVIDOR = new java.util.HashSet<String>(java.util.Arrays.asList(
+        "hoshiestar/paralelo/GanchosParalelo.loteDaVez", "hoshiestar/paralelo/GanchosParalelo.chaveCache",
+        "hoshiestar/paralelo/GanchosParalelo.regiaoCache", "hoshiestar/paralelo/GanchosParalelo.ANTES", "hoshiestar/paralelo/GanchosParalelo.DEPOIS",
+        "hoshiestar/paralelo/Guardas.regiaoAberta", "hoshiestar/paralelo/Guardas.loteAberto", "hoshiestar/paralelo/Registro.tileDaVez",
+        "hoshiestar/paralelo/Registro.vezX", "hoshiestar/paralelo/Registro.vezY", "hoshiestar/paralelo/Registro.vezZ",
+        "hoshiestar/paralelo/Registro.violouNaVez", "hoshiestar/paralelo/Registro.violacoesTick", "hoshiestar/paralelo/Registro.sujas",
+        "hoshiestar/paralelo/GanchosParalelo.PAINEL"));
+
+    static boolean ehRodando(List<AbstractInsnNode> l, int k) {
+        // "fase == RODANDO": ICONST_2 seguido de IF_ICMPNE, nas instrucoes logo antes da chamada (os argumentos vem depois do teste)
+        for (int j = k - 1; j >= Math.max(1, k - 12); j--) {
+            if (l.get(j).getOpcode() == Opcodes.IF_ICMPNE && l.get(j - 1).getOpcode() == Opcodes.ICONST_2) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Passo 6, guardas em modo ativo. (1) Nas tres classes das guardas ({@code GanchosParalelo}, {@code GanchosAdiados},
+     * {@code GanchosEventos}) toda entrada na camada ativa ({@code ParaleloJogo.guarda/guardaSemPosicao/leitura/loteParaAdiar},
+     * {@code FaseParalela.guarda}, {@code eventoBukkitNaFase}) vem logo depois do teste {@code fase == RODANDO}; as
+     * "segundas chamadas" dos patches ({@code postDelegado}, {@code sorteioDelegado}, {@code chunkDaGuarda},
+     * {@code eventoBukkitNaFase}) sao os unicos outros lugares que delegam. (2) So a {@code FaseParalela} escreve
+     * {@code Guardas.fase = RODANDO}. Com (1) e (2), fora do modo paralelo toda guarda devolve falso (o metodo original roda
+     * ali mesmo): o modo sombra continua sem mudar o jogo. (3) {@code Barreira.pedir} e {@code Barreira.portao} tem UM ponto
+     * de chamada cada ({@code FaseParalela.delegar} e {@code FaseParalela.esperarNoPortao}) e o monitor passado e sempre o
+     * campo {@code FaseParalela.monitor} (decisao 39f). (4) Os caminhos de thread de regiao ({@code ParaleloJogo},
+     * {@code Delegados}, {@code FaseParalela}) nao leem nem escrevem o contexto da thread do servidor (m10), e o cache de
+     * regiao das guardas ativas so escreve campos do {@code Lote}. (5) O que esses adaptadores chamam no jogo esta na lista
+     * {@link #PARALELO}; nenhum escreve em campo do jogo.
+     */
+    static void guardasAtivas(Verifica v, File build) throws Exception {
+        java.util.Set<String> ativos = new java.util.HashSet<String>(java.util.Arrays.asList(
+            "hoshiestar/paralelo/ParaleloJogo.guarda", "hoshiestar/paralelo/ParaleloJogo.guardaSemPosicao", "hoshiestar/paralelo/ParaleloJogo.leitura",
+            "hoshiestar/paralelo/ParaleloJogo.loteParaAdiar", "hoshiestar/paralelo/FaseParalela.guarda",
+            "hoshiestar/paralelo/GanchosEventos.eventoBukkitNaFase"));
+        java.util.Set<String> delegam = new java.util.HashSet<String>(java.util.Arrays.asList(
+            "hoshiestar/paralelo/FaseParalela.delegar", "hoshiestar/paralelo/Delegados.loadChunk"));
+        java.util.Set<String> segundas = new java.util.HashSet<String>(java.util.Arrays.asList("postDelegado", "sorteioDelegado", "chunkDaGuarda",
+            "eventoBukkitNaFase"));
+        List<String> semTeste = new ArrayList<String>(), verdadeiros = new ArrayList<String>();
+        int entradas = 0;
+        for (String c : new String[] {"GanchosParalelo", "GanchosAdiados", "GanchosEventos"}) {
+            ClassNode cn = ler(build, "hoshiestar/paralelo/" + c);
+            for (MethodNode m : cn.methods) {
+                List<AbstractInsnNode> l = reais(m);
+                for (int k = 0; k < l.size(); k++) {
+                    if (!(l.get(k) instanceof MethodInsnNode)) {
+                        continue;
+                    }
+                    MethodInsnNode mi = (MethodInsnNode) l.get(k);
+                    String alvo = mi.owner + "." + mi.name;
+                    if (ativos.contains(alvo)) {
+                        entradas++;
+                        if (!ehRodando(l, k) && !segundas.contains(m.name)) {
+                            semTeste.add(c + "." + m.name + " -> " + mi.name);
+                        }
+                    }
+                    if (delegam.contains(alvo) && !segundas.contains(m.name)) {
+                        semTeste.add(c + "." + m.name + " delega fora das segundas chamadas -> " + mi.name);
+                    }
+                }
+                // guardas booleanas do GanchosParalelo (menos o despacho): 'true' so pode vir da camada ativa
+                if (c.equals("GanchosParalelo") && m.desc.endsWith(")Z") && !m.name.equals("despachar") && !m.name.equals("captura")) {
+                    for (int k = 0; k < l.size(); k++) {
+                        if (l.get(k).getOpcode() != Opcodes.IRETURN) {
+                            continue;
+                        }
+                        AbstractInsnNode a = l.get(k - 1);
+                        boolean ok = a.getOpcode() == Opcodes.ICONST_0 || chama(a, "hoshiestar/paralelo/ParaleloJogo", "guarda")
+                                || chama(a, "hoshiestar/paralelo/ParaleloJogo", "guardaSemPosicao") || chama(a, "hoshiestar/paralelo/ParaleloJogo", "leitura")
+                                || chama(a, "hoshiestar/paralelo/GanchosParalelo", "guarda");
+                        if (!ok) {
+                            verdadeiros.add(m.name);
+                        }
+                    }
+                }
+            }
+        }
+        v.sim(entradas >= 10, "guardas ativas: entradas na camada ativa encontradas nas classes das guardas: " + entradas);
+        v.igual(new ArrayList<String>(), semTeste, "guardas ativas: toda entrada na camada ativa vem logo depois de 'fase == RODANDO' (ou e a segunda chamada de um patch)");
+        v.igual(new ArrayList<String>(), verdadeiros, "guardas do GanchosParalelo: 'true' so sai da camada ativa (fora do modo paralelo, sempre falso)");
+        // (2) quem escreve Guardas.fase = RODANDO; (3) pontos de chamada de pedir e portao; (4) contexto da thread do servidor
+        List<String> escreveRodando = new ArrayList<String>(), pedir = new ArrayList<String>(), portao = new ArrayList<String>(),
+                tocaNoServidor = new ArrayList<String>(), escritas = new ArrayList<String>(), chamadas = new ArrayList<String>(),
+                cacheFora = new ArrayList<String>();
+        boolean monitorNoPedir = false, monitorNoPortao = false;
+        File d = new File(build, "hoshiestar/paralelo");
+        File[] fs = d.listFiles();
+        java.util.Arrays.sort(fs);
+        for (File f : fs) {
+            String n = f.getName();
+            if (!n.endsWith(".class")) {
+                continue;
+            }
+            ClassNode cn = ler(build, "hoshiestar/paralelo/" + n.substring(0, n.length() - 6));
+            boolean regiao = n.startsWith("ParaleloJogo") || n.startsWith("Delegados") || n.startsWith("FaseParalela")
+                    || n.startsWith("GanchosEventos$Op");
+            boolean jogoParalelo = n.startsWith("ParaleloJogo") || n.startsWith("Delegados") || n.startsWith("GanchosEventos$Op");
+            for (MethodNode m : cn.methods) {
+                List<AbstractInsnNode> l = reais(m);
+                for (int k = 0; k < l.size(); k++) {
+                    AbstractInsnNode i = l.get(k);
+                    int op = i.getOpcode();
+                    if (i instanceof org.objectweb.asm.tree.FieldInsnNode) {
+                        org.objectweb.asm.tree.FieldInsnNode fi = (org.objectweb.asm.tree.FieldInsnNode) i;
+                        if (op == Opcodes.PUTSTATIC && fi.owner.equals("hoshiestar/paralelo/Guardas") && fi.name.equals("fase")
+                                && k > 0 && l.get(k - 1).getOpcode() == Opcodes.ICONST_2) {
+                            escreveRodando.add(cn.name + "." + m.name);
+                        }
+                        if (regiao && SO_DO_SERVIDOR.contains(fi.owner + "." + fi.name)) {
+                            tocaNoServidor.add(cn.name + "." + m.name + " -> " + fi.owner + "." + fi.name);
+                        }
+                        if (jogoParalelo && (op == Opcodes.PUTFIELD || op == Opcodes.PUTSTATIC) && !fi.owner.startsWith("hoshiestar/")) {
+                            escritas.add(cn.name + "." + m.name + " -> " + fi.owner + "." + fi.name);
+                        }
+                        if (cn.name.equals("hoshiestar/paralelo/FaseParalela") && m.name.equals("regiao") && (op == Opcodes.PUTFIELD || op == Opcodes.PUTSTATIC)
+                                && !fi.owner.equals("hoshiestar/paralelo/Lote")) {
+                            cacheFora.add(fi.owner + "." + fi.name);
+                        }
+                    }
+                    if (!(i instanceof MethodInsnNode)) {
+                        continue;
+                    }
+                    MethodInsnNode mi = (MethodInsnNode) i;
+                    if (mi.owner.equals("hoshiestar/paralelo/Barreira") && mi.name.equals("pedir") && !cn.name.equals("hoshiestar/paralelo/Barreira")) {
+                        pedir.add(cn.name + "." + m.name);
+                        AbstractInsnNode a = l.get(k - 2); // ... monitor, sujar, INVOKE
+                        monitorNoPedir = a.getOpcode() == Opcodes.GETFIELD && ((org.objectweb.asm.tree.FieldInsnNode) a).name.equals("monitor")
+                                && ((org.objectweb.asm.tree.FieldInsnNode) a).owner.equals("hoshiestar/paralelo/FaseParalela");
+                    }
+                    if (mi.owner.equals("hoshiestar/paralelo/Barreira") && mi.name.equals("portao") && !cn.name.equals("hoshiestar/paralelo/Barreira")) {
+                        portao.add(cn.name + "." + m.name);
+                        AbstractInsnNode a = l.get(k - 1); // ... monitor, INVOKE
+                        monitorNoPortao = a.getOpcode() == Opcodes.GETFIELD && ((org.objectweb.asm.tree.FieldInsnNode) a).name.equals("monitor")
+                                && ((org.objectweb.asm.tree.FieldInsnNode) a).owner.equals("hoshiestar/paralelo/FaseParalela");
+                    }
+                    if (regiao && mi.owner.equals("hoshiestar/paralelo/GanchosParalelo") && (mi.name.equals("regiaoDoBloco") || mi.name.equals("contextoTile")
+                            || mi.name.equals("fimTileDoLote") || mi.name.equals("checar") || mi.name.equals("esquecerTile"))) {
+                        tocaNoServidor.add(cn.name + "." + m.name + " -> GanchosParalelo." + mi.name);
+                    }
+                    if (regiao && mi.owner.equals("hoshiestar/paralelo/Registro")) {
+                        tocaNoServidor.add(cn.name + "." + m.name + " -> Registro." + mi.name);
+                    }
+                    if (jogoParalelo) {
+                        boolean jogo = mi.owner.startsWith("net/minecraft") || mi.owner.startsWith("cpw/") || mi.owner.startsWith("org/bukkit")
+                                || mi.owner.startsWith("thermos/") || mi.owner.startsWith("io/github/crucible") || mi.owner.startsWith("org/spigotmc");
+                        if (jogo && !PARALELO.contains(mi.owner + "." + mi.name)) {
+                            chamadas.add(cn.name + "." + m.name + " -> " + mi.owner + "." + mi.name);
+                        }
+                    }
+                }
+            }
+        }
+        v.igual(java.util.Arrays.asList("hoshiestar/paralelo/FaseParalela.rodar"), escreveRodando, "so FaseParalela.rodar escreve Guardas.fase = RODANDO");
+        v.igual(java.util.Arrays.asList("hoshiestar/paralelo/FaseParalela.delegar"), pedir, "um so ponto de chamada de Barreira.pedir: FaseParalela.delegar");
+        v.igual(java.util.Arrays.asList("hoshiestar/paralelo/FaseParalela.esperarNoPortao"), portao, "um so ponto de chamada de Barreira.portao: FaseParalela.esperarNoPortao");
+        v.sim(monitorNoPedir, "o pedido delegado declara o monitor do gerenciador de plugins (o campo FaseParalela.monitor e o argumento de Barreira.pedir)");
+        v.sim(monitorNoPortao, "o portao declara o monitor do gerenciador de plugins (o campo FaseParalela.monitor e o argumento de Barreira.portao)");
+        v.igual(new ArrayList<String>(), tocaNoServidor, "os caminhos de thread de regiao nao tocam no contexto da thread do servidor (m10)");
+        v.igual(new ArrayList<String>(), cacheFora, "o cache de regiao das guardas ativas so escreve campos do Lote (nunca um cache compartilhado)");
+        v.igual(new ArrayList<String>(), escritas, "adaptadores do modo paralelo nao escrevem em campo do jogo nem de mod");
+        v.igual(new ArrayList<String>(), chamadas, "adaptadores do modo paralelo so chamam no jogo a lista revisada (o metodo original de cada operacao delegada)");
+        // o ticador do modo paralelo: a marca do vigia so no ramo da thread do servidor (depois do retorno do ramo da thread de regiao)
+        boolean achouTicador = false;
+        for (File f : fs) {
+            String n = f.getName();
+            if (!n.startsWith("ParaleloJogo$") || !n.endsWith(".class")) {
+                continue;
+            }
+            ClassNode cn = ler(build, "hoshiestar/paralelo/" + n.substring(0, n.length() - 6));
+            for (MethodNode m : cn.methods) {
+                if (!m.name.equals("ticar")) {
+                    continue;
+                }
+                List<AbstractInsnNode> l = reais(m);
+                int iInst = -1, iRet = -1, iMarca = -1, iUpd = -1;
+                for (int k = 0; k < l.size(); k++) {
+                    AbstractInsnNode i = l.get(k);
+                    if (i.getOpcode() == Opcodes.INSTANCEOF && iInst < 0) {
+                        iInst = k;
+                    }
+                    if (i.getOpcode() == Opcodes.RETURN && iRet < 0) {
+                        iRet = k;
+                    }
+                    if (chama(i, "hoshiestar/vigia/Marcas", "tile") && iMarca < 0) {
+                        iMarca = k;
+                    }
+                    if (chama(i, "net/minecraft/tileentity/TileEntity", "updateEntity") && iUpd < 0) {
+                        iUpd = k;
+                    }
+                }
+                achouTicador = true;
+                v.sim(iInst >= 0 && iInst < iUpd && iUpd < iRet && iRet < iMarca,
+                        "ticador do modo paralelo: o ramo da thread de regiao tica e volta ANTES da marca do vigia (instanceof " + iInst + ", updateEntity "
+                                + iUpd + ", return " + iRet + ", Marcas.tile " + iMarca + ")");
+            }
+        }
+        v.sim(achouTicador, "ticador do modo paralelo encontrado (ParaleloJogo$N.ticar)");
+        // aviso do passo 5 (secao 8.6): o Ambiente.agora() da fase e chamado por um trabalhador enquanto a thread do servidor roda
+        // uma operacao; so pode ser relogio (nenhuma chamada ao jogo, nenhum estado nosso)
+        ClassNode amb = ler(build, "hoshiestar/paralelo/FaseParalela$1");
+        List<String> noRelogio = new ArrayList<String>();
+        boolean temAgora = false;
+        for (MethodNode m : amb.methods) {
+            if (m.name.equals("agora")) {
+                temAgora = true;
+                for (AbstractInsnNode i : reais(m)) {
+                    if (i instanceof MethodInsnNode) {
+                        noRelogio.add(((MethodInsnNode) i).owner + "." + ((MethodInsnNode) i).name);
+                    }
+                    if (i instanceof org.objectweb.asm.tree.FieldInsnNode) {
+                        noRelogio.add("campo " + ((org.objectweb.asm.tree.FieldInsnNode) i).name);
+                    }
+                }
+            }
+        }
+        v.sim(temAgora, "o Ambiente da FaseParalela (FaseParalela$1) tem o metodo agora");
+        v.igual(java.util.Arrays.asList("java/lang/System.nanoTime"), noRelogio, "Ambiente.agora() da fase e so System.nanoTime() (nenhum estado do jogo)");
     }
 
     /**
@@ -337,7 +582,9 @@ public final class TesteParaleloBytecode {
             if (!n.endsWith(".class")) {
                 continue;
             }
-            boolean sombra = n.startsWith("GanchosParalelo") || n.startsWith("GanchosEventos") || n.startsWith("ColetaFatosJogo");
+            // GanchosEventos$Op*: as operacoes delegadas do passo 6 (conferidas em guardasAtivas, com a lista PARALELO)
+            boolean sombra = n.startsWith("GanchosParalelo") || (n.startsWith("GanchosEventos") && !n.startsWith("GanchosEventos$Op"))
+                    || n.startsWith("ColetaFatosJogo");
             boolean ordenada = n.startsWith("OrdenadaJogo") || n.startsWith("GanchosAdiados");
             ClassNode cn = ler(build, "hoshiestar/paralelo/" + n.substring(0, n.length() - 6));
             for (MethodNode m : cn.methods) {
@@ -404,12 +651,13 @@ public final class TesteParaleloBytecode {
                         while (a != null && a.getOpcode() < 0) {
                             a = a.getPrevious();
                         }
-                        if (a != null && a.getOpcode() != Opcodes.ICONST_0 && !leu) {
+                        // passo 6: o retorno de eventoBukkitNaFase (so alcancado com a fase em RODANDO: conferido em guardasAtivas) tambem vale
+                        if (a != null && a.getOpcode() != Opcodes.ICONST_0 && !leu && !chama(a, "hoshiestar/paralelo/GanchosEventos", "eventoBukkitNaFase")) {
                             ok = false;
                         }
                     }
                 }
-                v.sim(leu && ok, "GanchosEventos.eventoBukkit: retorno que nao e 'false' so depois de ler Guardas.loteAberto");
+                v.sim(leu && ok, "GanchosEventos.eventoBukkit: retorno que nao e 'false' so depois de ler Guardas.loteAberto (ou no modo paralelo, com a fase rodando)");
             }
         }
     }

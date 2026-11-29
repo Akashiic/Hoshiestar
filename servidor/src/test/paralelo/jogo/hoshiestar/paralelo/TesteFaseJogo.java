@@ -55,13 +55,19 @@ public final class TesteFaseJogo {
         public int ticks;
         public boolean noLote;
         public int faseNoTick = -1;
-        public boolean lanca, viola, som;
+        public boolean lanca, viola, som, quebraInvariante;
+        /** O contexto do tile visto de dentro do tick: o Registro aponta para este tile, na posicao dele. */
+        public boolean contextoDoTile;
 
         @Override
         public void updateEntity() {
             ticks++;
             noLote = GanchosParalelo.loteDaVez != null;
             faseNoTick = Guardas.fase;
+            contextoDoTile = Registro.tileDaVez == this && Registro.vezX == xCoord && Registro.vezY == yCoord && Registro.vezZ == zCoord;
+            if (quebraInvariante) {
+                worldObj.loadedEntityList.add(new Object()); // muda a lista de entidades sem passar por guarda nenhuma
+            }
             ORDEM.add(nome);
             if (som) {
                 worldObj.playRecord("som de " + nome, xCoord, yCoord, zCoord);
@@ -169,6 +175,9 @@ public final class TesteFaseJogo {
         v.sim(a1.noLote && a3.noLote && a1.faseNoTick == Guardas.MONTANDO, "lote limpo: ticaram com o contexto de lote aberto e a fase em MONTANDO");
         v.sim(REG.size() == 1 && REG.get(0).startsWith("playRecord som de a1"), "lote limpo: o som adiado foi aplicado na juncao, uma vez (" + REG + ")");
         v.sim(GanchosParalelo.loteDaVez == null && !Guardas.loteAberto && Guardas.fase == Guardas.FECHADA, "depois da fase: contexto fechado, fase FECHADA");
+        v.sim(WorldMutationGuard.ultimoMundo == ws, "despacho: o firewall recebeu o mundo do laco (nunca null) (" + WorldMutationGuard.ultimoMundo + ")");
+        v.sim(a1.contextoDoTile && a3.contextoDoTile, "lote limpo: cada tile ticou com o contexto do tile aberto (o Registro aponta o tile e a posicao da vez)");
+        v.sim(Registro.tileDaVez == null, "depois da fase: nenhum tile da vez sobrou no Registro");
         v.sim(P.emergencias == 0 && P.errosNossos == 0, "nenhum erro nosso ate aqui (emergencias " + P.emergencias + ", erros " + P.errosNossos + ")");
 
         // ---- 2. tile invalidado depois do despacho, lote limpo (reconferencia fraca, a do jogo)
@@ -229,6 +238,8 @@ public final class TesteFaseJogo {
         r = OrdenadaJogo.fimDoLaco(ws);
         v.sim(r == null && g1.ticks == 1 && g2.ticks == 1 && !g1.noLote && P.emergencias == em + 1,
                 "erro nosso: os ja despachados rodam em serie, uma vez (emergencia)");
+        v.sim(g1.faseNoTick == Guardas.FECHADA && g2.faseNoTick == Guardas.FECHADA,
+                "erro nosso: a emergencia roda com a fase FECHADA (em serie, como depois da barreira; o portao nao segura)");
 
         // ---- 5. fase esquecida: lotes descartados no proximo tick
         novoTick();
@@ -300,6 +311,76 @@ public final class TesteFaseJogo {
                 "fimLaco com ao_falhar: parar: a excecao sai para o jogo, com a do tile na causa (" + saiu + ")");
         v.igual(en, P.errosNossos, "fimLaco com ao_falhar: parar: nenhum erro nosso contado (a politica nao foi engolida)");
         v.igual(1, n1.ticks, "fimLaco: o tile ticou uma vez");
+
+        // ---- revisao 2 do passo 4 (n2): pontos dos adaptadores que nenhum teste pegava
+        // 9 (R02). firewall presente mas ilegivel: o despacho falha (erro nosso: o tile tica pela chamada original, que
+        //    pergunta ao firewall de verdade); nunca vira "sem firewall"
+        GanchosParalelo.ordenada = false;
+        novoTick();
+        Tile o1 = tile("o1", 90, 10);
+        Field fLido = campo(OrdenadaJogo.Firewall.class, "lido"), fMet = campo(OrdenadaJogo.Firewall.class, "metodo"),
+                fErro = campo(OrdenadaJogo.Firewall.class, "erro");
+        Object metAntes = fMet.get(null);
+        v.sim(metAntes != null, "o firewall falso foi achado pelo despacho (senao os casos de firewall acima nao valem)");
+        fLido.set(null, true);
+        fMet.set(null, null);
+        fErro.set(null, "allowTileEntityTick ilegivel (teste)");
+        Throwable ilegivel = null;
+        boolean foi = false;
+        try {
+            foi = OrdenadaJogo.despachar(ws, o1, 1);
+        } catch (Throwable t) {
+            ilegivel = t;
+        }
+        v.sim(ilegivel instanceof IllegalStateException && !foi && OrdenadaJogo.LOTES.isEmpty(),
+                "firewall presente e ilegivel: o despacho lanca (erro nosso) e o tile NAO vai para o lote (" + ilegivel + ")");
+        fMet.set(null, metAntes);
+        fErro.set(null, null);
+
+        // 10 (R04). invariante da fase quebrado sem violacao de guarda: contado, e ao_violar: parar devolve o crash
+        novoTick();
+        Tile p1 = tile("p1", 100, 10);
+        p1.quebraInvariante = true;
+        OrdenadaJogo.despachar(ws, p1, 1);
+        long invFase = P.invariantesFase, invTile = P.invariantesQuebrados;
+        fm.set(null, ws); // o mundo da fase, como o GanchosParalelo.abrir deixa (a foto por tile so confere com ele)
+        r = OrdenadaJogo.fimDoLaco(ws);
+        fm.set(null, null);
+        v.igual(invFase + 1, P.invariantesFase, "invariante da fase quebrado (lista de entidades mudou dentro do lote): contado");
+        v.igual(invTile + 1, P.invariantesQuebrados, "invariante quebrado no tick do tile do lote: a foto por tile tambem conta (contexto do tile aberto e fechado)");
+        v.sim(r != null && temNaCausa(r, IllegalStateException.class, "invariante da fase quebrado"),
+                "invariante da fase quebrado com ao_violar: parar: devolve a excecao para o jogo (" + r + ")");
+
+        // 11 (R05). erro nosso DENTRO da fase (depois do despacho): emergencia, os tiles despachados ticam em serie uma vez
+        novoTick();
+        Tile q1 = tile("q1", 110, 10), q2 = tile("q2", 112, 10);
+        OrdenadaJogo.despachar(ws, q1, 1);
+        OrdenadaJogo.despachar(ws, q2, 1);
+        Object holderBom = campo(WorldServer.class, "worldChangeHolder").get(ws);
+        por(ws, "worldChangeHolder", null); // a foto dos invariantes da fase lanca (erro nosso no meio da fase)
+        long emq = P.emergencias, enq = P.errosNossos;
+        r = OrdenadaJogo.fimDoLaco(ws);
+        por(ws, "worldChangeHolder", holderBom);
+        v.sim(r == null && q1.ticks == 1 && q2.ticks == 1, "erro nosso dentro da fase: os tiles despachados ticam em serie, uma vez (" + q1.ticks + ", " + q2.ticks + ")");
+        v.sim(P.emergencias == emq + 1 && P.errosNossos > enq, "erro nosso dentro da fase: emergencia e erro nosso contados");
+        v.sim(q1.faseNoTick == Guardas.FECHADA, "erro nosso dentro da fase: a emergencia roda com a fase FECHADA");
+
+        // 12 (R07). politica rebaixar: nenhum crash e a dimensao fica marcada (serie ate o proximo boot)
+        Parametros antes = Paralelo.parametros();
+        List<String> motivosAntes = Paralelo.motivos();
+        Paralelo.configurar(Parametros.ler(Parametros.MODO_SOMBRA_ORDENADA, 0, 3, "", Parametros.REBAIXAR, Parametros.REBAIXAR, 64, 5, 1200, 600),
+                new ArrayList<String>());
+        novoTick();
+        Tile s1 = tile("s1", 120, 10);
+        s1.lanca = true;
+        OrdenadaJogo.despachar(ws, s1, 1);
+        v.sim(OrdenadaJogo.rebaixado == null, "antes da falha a dimensao nao esta rebaixada");
+        r = OrdenadaJogo.fimDoLaco(ws);
+        v.sim(r == null, "excecao de tile com ao_falhar: rebaixar: nenhum crash (" + r + ")");
+        v.sim(OrdenadaJogo.rebaixado != null && OrdenadaJogo.rebaixado.contains("rebaixar"),
+                "ao_falhar: rebaixar: a dimensao fica marcada (em serie ate o proximo boot) (" + OrdenadaJogo.rebaixado + ")");
+        OrdenadaJogo.rebaixado = null;
+        Paralelo.configurar(antes, new ArrayList<String>(motivosAntes));
         v.fim();
     }
 }

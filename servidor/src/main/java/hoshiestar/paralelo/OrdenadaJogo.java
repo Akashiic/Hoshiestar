@@ -62,6 +62,11 @@ final class OrdenadaJogo {
     private static int dimIdx = -1;
     /** Erro nosso neste tick: nenhum despacho novo; os lotes rodam em serie no fim do laco. */
     static boolean falhouNoTick;
+    /**
+     * Passo 6: neste tick quem roda os lotes sao as threads de regiao (modo {@code paralelo} com a fase aberta). Escrito so
+     * por {@code GanchosParalelo.abrir}, na thread do servidor.
+     */
+    static boolean paralela;
     /** {@code rebaixar} (secao 9): a dimensao fica em serie ate o proximo boot. */
     static volatile String rebaixado;
     private static final Invariantes.Foto FASE_ANTES = new Invariantes.Foto();
@@ -122,7 +127,7 @@ final class OrdenadaJogo {
         }
         Lote l = porRegiao[r];
         if (l == null) {
-            l = new Lote(r, TICADOR);
+            l = new Lote(r, paralela ? ParaleloJogo.TICADOR : TICADOR);
             porRegiao[r] = l;
             LOTES.add(l);
         }
@@ -133,33 +138,133 @@ final class OrdenadaJogo {
     // ---- fim do laco: a fase e a juncao
 
     /**
+     * O que o fim do laco apurou, guardado em campos simples ANTES de qualquer texto ou log (revisao 2 do passo 4, n1): a
+     * decisao "parar" sai destes campos, e nada que venha depois (um {@code toString} de terceiros que lanca, o log, o
+     * crash-report) pode desfaze-la.
+     */
+    static final class Cauda {
+        Juncao.Resultado res;
+        /** Algum lote fechou com erro de tile ou com a thread morta (lido dos fechos, sem texto). */
+        boolean falhaNaFase;
+        /** Violacao de guarda na fase (thread do servidor no sombra_ordenada; pedidos delegados no paralelo). */
+        boolean violou;
+        int violacoes;
+        boolean invariante;
+        /** Erro interno com lotes publicados e sem saber se ha thread de regiao dentro deles: para sempre, sem rodar nada. */
+        Throwable fatal;
+        FaseParalela.Resultado fase;
+        boolean paralela;
+
+        boolean falha() {
+            return falhaNaFase || (res != null && res.temFalha());
+        }
+
+        boolean violacao() {
+            return violou || invariante;
+        }
+    }
+
+    /** O que este tick ja apurou (para {@link #pararDeUltimoRecurso}); null fora do fim do laco. */
+    private static Cauda daVez;
+
+    /**
      * Roda a fase deste tick. Devolve a excecao que o jogo deve receber ({@code ao_falhar}/{@code ao_violar: parar}: o
-     * caminho de crash de hoje) ou null. Nunca lanca (erro nosso vira emergencia).
+     * caminho de crash de hoje) ou null. Nunca lanca (erro nosso vira emergencia), e um erro nosso depois de uma falha ou
+     * violacao nunca engole o "parar" ({@link Cauda}).
      */
     static RuntimeException fimDoLaco(World w) {
-        if (LOTES.isEmpty()) {
+        if (LOTES.isEmpty() && !paralela) {
             return null;
         }
+        Cauda c = new Cauda();
+        c.paralela = paralela;
+        daVez = c;
+        try {
+            corpo(w, c);
+        } catch (Throwable t) {
+            contarErro("erro no nosso codigo no fim do laco", t);
+        } finally {
+            if (c.paralela) {
+                try {
+                    ParaleloJogo.fechar(); // JUNCAO (ou MONTANDO) -> FECHADA: sem isto a proxima fase nao abre
+                } catch (Throwable t) {
+                    contarErro("erro ao fechar a fase paralela", t);
+                }
+            }
+        }
+        RuntimeException r = veredito(c);
+        daVez = null;
+        return r;
+    }
+
+    /**
+     * Um erro nosso escapou entre o fim da fase e a volta de {@link #fimDoLaco} (nao deveria: ele nao lanca). Se o tick ja
+     * tinha falha ou violacao e a politica manda parar, a excecao sai para o jogo assim mesmo.
+     */
+    static RuntimeException pararDeUltimoRecurso(Throwable erroNosso) {
+        Cauda c = daVez;
+        daVez = null;
+        if (c == null) {
+            return null;
+        }
+        RuntimeException r = veredito(c);
+        if (r != null && erroNosso != null) {
+            try {
+                r.addSuppressed(erroNosso);
+            } catch (Throwable t) {
+                // nada
+            }
+        }
+        return r;
+    }
+
+    private static void contarErro(String texto, Throwable t) {
+        try {
+            GanchosParalelo.PAINEL.errosNossos++;
+            Log.erro("paralelo (" + nomeDoModo() + "): " + texto, t);
+        } catch (Throwable t2) {
+            // o log nunca derruba a fase
+        }
+    }
+
+    static String nomeDoModo() {
+        return paralela ? "paralelo" : "sombra_ordenada";
+    }
+
+    /** Algum lote fechou com erro de tile ou com a thread morta? So le os fechos (nenhum texto, nenhum codigo de terceiros). */
+    private static boolean temErroOuMorte(List<Andamento> and) {
+        for (Andamento a : and) {
+            Andamento.Fecho f = a.fecho();
+            if (f == null || f.fim == Andamento.Fim.ERRO || f.fim == Andamento.Fim.MORREU) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void corpo(World w, Cauda c) {
         Painel P = GanchosParalelo.PAINEL;
-        Parametros p = Paralelo.parametros();
         List<Lote> lotes = new ArrayList<Lote>(LOTES);
         LOTES.clear();
         java.util.Arrays.fill(porRegiao, null);
+        final int nRegioes = porRegiao.length;
         long t0 = System.nanoTime();
         int tiles = 0;
         for (Lote l : lotes) {
             tiles += l.tamanho();
         }
-        P.ticksComLotes++;
+        if (!lotes.isEmpty()) {
+            P.ticksComLotes++;
+        }
         P.lotesTick = lotes.size();
         P.tilesLotesTick = tiles;
         P.lotesTotal += lotes.size();
         P.tilesLotesTotal += tiles;
         Juncao.Resultado res = null;
-        boolean invariante = false;
         Quebra q = null;
+        List<Andamento> and = null;
         try {
-            if (!falhouNoTick && Congelar.TESTE) {
+            if (!falhouNoTick && Congelar.TESTE && !lotes.isEmpty()) {
                 q = Quebra.executar(w, lotes);
             }
             int sujos = 0;
@@ -170,14 +275,35 @@ final class OrdenadaJogo {
                 }
             }
             P.lotesSujosFase += sujos;
-            if (hoshiestar.orcamento.Orcamento.LIGADO) {
-                hoshiestar.orcamento.GanchosOrcamento.fimLaco(); // secao 7: fecha a vez da ultima regiao em serie
-            }
             if (falhouNoTick) {
+                if (hoshiestar.orcamento.Orcamento.LIGADO) {
+                    hoshiestar.orcamento.GanchosOrcamento.fimLaco();
+                }
                 res = emergencia(lotes, "erro no nosso codigo no despacho deste tick");
+            } else if (c.paralela) {
+                // passo 6: as threads de regiao ticam os lotes; a thread do servidor espera na barreira e atende os pedidos
+                ParaleloJogo.preparar(lotes);
+                long tl = System.nanoTime();
+                FaseParalela.Resultado fr = ParaleloJogo.fase().rodar(lotes, nRegioes);
+                P.nsLotesTotal += System.nanoTime() - tl;
+                and = fr.andamentos; // daqui em diante todo lote esta FECHADO: nenhuma thread de regiao toca neles
+                c.fase = fr;
+                c.falhaNaFase = temErroOuMorte(and);
+                c.violacoes = fr.pedidos.size();
+                c.violou = c.violacoes > 0;
+                c.invariante = !fr.invariantes.isEmpty();
+                if (c.invariante) {
+                    P.invariantesFase++;
+                }
+                long tj = System.nanoTime();
+                // fase abortada (a parada do servidor veio de outra thread, que ja segue para salvar): nenhum tile roda mais
+                res = Juncao.juntar(and, !fr.abortada);
+                P.nsJuncaoTotal += System.nanoTime() - tj;
             } else {
+                if (hoshiestar.orcamento.Orcamento.LIGADO) {
+                    hoshiestar.orcamento.GanchosOrcamento.fimLaco(); // secao 7: fecha a vez da ultima regiao em serie
+                }
                 GanchosParalelo.foto(w, FASE_ANTES);
-                List<Andamento> and;
                 long tl = System.nanoTime();
                 try {
                     and = Ordenada.rodar(lotes, CONTEXTO);
@@ -185,10 +311,13 @@ final class OrdenadaJogo {
                     CONTEXTO.fechar();
                 }
                 P.nsLotesTotal += System.nanoTime() - tl;
+                c.falhaNaFase = temErroOuMorte(and);
+                c.violacoes = Registro.violacoesTick;
+                c.violou = c.violacoes > 0;
                 GanchosParalelo.foto(w, FASE_DEPOIS);
                 List<String> dif = Invariantes.comparar(FASE_ANTES, FASE_DEPOIS);
                 if (!dif.isEmpty() && Registro.violacoesTick == 0) {
-                    invariante = true;
+                    c.invariante = true;
                     P.invariantesFase++;
                     if (P.invariantesFase <= 5) {
                         Log.aviso("paralelo (sombra_ordenada): invariante da fase quebrado entre o comeco dos lotes e a barreira: " + dif);
@@ -200,46 +329,175 @@ final class OrdenadaJogo {
                 P.nsJuncaoTotal += System.nanoTime() - tj;
             }
         } catch (Throwable t) {
-            GanchosParalelo.PAINEL.errosNossos++;
-            Log.erro("paralelo (sombra_ordenada): erro no nosso codigo na fase; os tiles que faltam rodam em serie, uma vez", t);
-            CONTEXTO.fechar();
-            Juncao.Resultado e = emergencia(lotes, "erro no nosso codigo na fase");
+            contarErro("erro no nosso codigo na fase; os tiles que faltam rodam em serie, uma vez", t);
+            Juncao.Resultado e = null;
+            if (c.paralela && and != null) {
+                // erro nosso DEPOIS da barreira: todos os lotes estao fechados; a juncao anda pelos cursores e so toca lote
+                // com fecho, entao chama-la de novo nao repete nada e respeita erro, aborto e morte
+                try {
+                    Guardas.fase = Guardas.FECHADA;
+                    GanchosParalelo.PAINEL.emergencias++;
+                    e = Juncao.juntar(and, c.fase == null || !c.fase.abortada);
+                } catch (Throwable t2) {
+                    c.fatal = t2;
+                }
+            } else if (c.paralela && ParaleloJogo.fase().publicouSemVoltar()) {
+                // erro com os lotes entregues a barreira e sem a fase de volta: pode haver thread de regiao dentro de um
+                // lote. Rodar os lotes em serie aqui seria o mesmo tile em duas threads: nada roda, e o servidor para
+                c.fatal = t;
+            } else {
+                // sombra_ordenada, ou paralelo antes de publicar: so esta thread conhece os lotes
+                CONTEXTO.fechar();
+                e = emergencia(lotes, "erro no nosso codigo na fase");
+            }
             if (res == null) {
                 res = e;
-            } else {
+            } else if (e != null) {
                 res.falhas.addAll(e.falhas);
                 res.itensEmSerie += e.itensEmSerie;
                 res.adiadosAplicados += e.adiadosAplicados;
             }
         }
-        int pulados = 0;
-        for (Lote l : lotes) {
-            pulados += l.pulados();
+        c.res = res; // a politica ja tem tudo o que precisa; o resto e contagem e log, e nao pode desfaze-la
+        try {
+            int pulados = 0;
+            for (Lote l : lotes) {
+                pulados += l.pulados();
+                if (c.paralela && l.nsSerie() > 0L) {
+                    ParaleloJogo.JOGO.tempoDoLote(l.regiao, l.nsSerie()); // o resto em serie tambem e custo da regiao
+                }
+            }
+            P.puladosTotal += pulados;
+            if (res != null) {
+                P.adiadosAplicadosTotal += res.adiadosAplicados;
+                P.itensEmSerieTotal += res.itensEmSerie;
+                P.lotesEmSerieTotal += res.lotesEmSerie;
+                P.falhasTotal += res.falhas.size();
+            }
+            P.nsFaseTotal += System.nanoTime() - t0;
+            if (c.fase != null) {
+                registrarFase(c.fase, P);
+            }
+            if (q != null) {
+                q.relatar();
+            }
+            if (res != null) {
+                for (Juncao.Falha f : res.falhas) {
+                    if (falhasLogadas++ < 10) {
+                        logarFalha(f);
+                    }
+                }
+            }
+            hoshiestar.vigia.Marcas.tile(null); // a juncao marcou os tiles em serie; o laco ja tinha acabado
+        } catch (Throwable t) {
+            contarErro("erro no nosso codigo depois da juncao (contagem e log)", t);
         }
-        P.puladosTotal += pulados;
-        P.adiadosAplicadosTotal += res.adiadosAplicados;
-        P.itensEmSerieTotal += res.itensEmSerie;
-        P.lotesEmSerieTotal += res.lotesEmSerie;
-        P.falhasTotal += res.falhas.size();
-        P.nsFaseTotal += System.nanoTime() - t0;
-        if (q != null) {
-            q.relatar();
-        }
-        for (Juncao.Falha f : res.falhas) {
-            if (falhasLogadas++ < 10) {
-                Log.erro("paralelo (sombra_ordenada): falha na fase: " + f, f.erro);
+    }
+
+    /** O log de uma falha nunca derruba o fim do laco (a excecao de terceiros pode ter {@code toString} quebrado). */
+    private static void logarFalha(Juncao.Falha f) {
+        try {
+            Log.erro("paralelo (" + nomeDoModo() + "): falha na fase: " + f, f.erro);
+        } catch (Throwable t) {
+            try {
+                Log.erro("paralelo (" + nomeDoModo() + "): falha na fase: " + f + " (a excecao nao pode ser escrita no log: " + t.getClass().getName() + ")", null);
+            } catch (Throwable t2) {
+                // nada
             }
         }
-        hoshiestar.vigia.Marcas.tile(null); // a juncao marcou os tiles em serie; o laco ja tinha acabado
-        Juncao.Acao a = Juncao.decidir(res, Registro.violacoesTick > 0, invariante, p.aoFalhar, p.aoViolar);
+    }
+
+    private static int violacoesLogadas;
+
+    /** Passo 6: numeros da fase paralela e o registro de cada violacao (pedido delegado), com as duas regioes e a pilha. */
+    private static void registrarFase(FaseParalela.Resultado fr, Painel P) {
+        P.fasesParalelas++;
+        P.violacoesFase += fr.pedidos.size();
+        P.nsBarreiraTotal += fr.nsBarreira;
+        if (fr.nsBarreira > P.nsBarreiraMax) {
+            P.nsBarreiraMax = fr.nsBarreira;
+        }
+        P.despejosFase += fr.despejos;
+        P.mortosFase += fr.mortos;
+        if (fr.abortada) {
+            P.fasesAbortadas++;
+        }
+        if (!fr.invariantes.isEmpty() && P.invariantesFase <= 5) {
+            Log.aviso("paralelo: invariante da fase quebrado entre a publicacao dos lotes e a barreira, sem pedido delegado que o explique: " + fr.invariantes);
+        }
+        for (Pedido p : fr.pedidos) {
+            if (violacoesLogadas++ >= 20) {
+                break;
+            }
+            StringBuilder b = new StringBuilder("paralelo: VIOLACAO na fase (pedido delegado): ");
+            Object o = p.op;
+            if (o instanceof FaseParalela.Delegada) {
+                FaseParalela.Delegada<?> d = (FaseParalela.Delegada<?>) o;
+                b.append(d.op.texto);
+                if (d.comPosicao) {
+                    b.append(" em (").append(d.x).append(", ").append(d.z).append(')');
+                }
+                b.append("; regiao do lote ").append(d.regiaoDoLote).append("; regiao alvo ")
+                        .append(d.regiaoAlvo >= 0 ? String.valueOf(d.regiaoAlvo) : d.regiaoAlvo == -1 ? "nenhuma (posicao sem regiao)" : "nenhuma (operacao sem posicao ou em outro mundo)");
+                b.append("; a operacao rodou na thread '").append(d.rodouEm).append("' (isPrimaryThread() = ").append(d.primaria).append(')');
+            }
+            b.append("; tile da vez: ").append(p.descricao).append(" (lote ").append(p.chave).append(", item ").append(p.item)
+                    .append("); thread de regiao '").append(p.thread).append('\'');
+            long[] sujou = p.sujou();
+            if (sujou.length > 0) {
+                b.append("; lotes que ela sujou (o resto deles roda em serie na juncao): ").append(java.util.Arrays.toString(sujou));
+            }
+            b.append(". Pilha de quem pediu:");
+            for (StackTraceElement el : p.pilha) {
+                b.append("\n\tat ").append(el);
+            }
+            Log.erro(b.toString(), null);
+        }
+    }
+
+    /**
+     * A politica da secao 9, decidida so com os campos da {@link Cauda}. Nunca lanca: se o texto do motivo ou o
+     * crash-report nao puderem ser montados, o "parar" sai com uma excecao simples.
+     */
+    private static RuntimeException veredito(Cauda c) {
+        if (c.fatal != null) {
+            RuntimeException e = new RuntimeException("paralelo (" + (c.paralela ? "paralelo" : "sombra_ordenada")
+                    + "): erro interno com lotes publicados; o servidor para (nenhum lote foi rodado de novo)");
+            try {
+                e.initCause(c.fatal);
+            } catch (Throwable t) {
+                // sem a causa
+            }
+            return e;
+        }
+        boolean falha = c.falha();
+        boolean viol = c.violacao();
+        Juncao.Acao a;
+        try {
+            Parametros p = Paralelo.parametros();
+            a = Juncao.decidir(falha, viol, p.aoFalhar, p.aoViolar);
+        } catch (Throwable t) {
+            a = falha || viol ? Juncao.Acao.PARAR : Juncao.Acao.SEGUE;
+        }
         if (a == Juncao.Acao.PARAR) {
-            return crash(res, Registro.violacoesTick, invariante);
+            try {
+                return crash(c);
+            } catch (Throwable t) {
+                return new RuntimeException("paralelo: " + (falha ? "falha" : "violacao") + " na fase e a politica e parar (o motivo nao pode ser montado: "
+                        + t.getClass().getName() + ")");
+            }
         }
         if (a == Juncao.Acao.REBAIXAR) {
-            rebaixado = res.temFalha() ? "falha na fase (" + res.falhas.get(0) + "), ao_falhar: rebaixar"
-                    : "violacao ou invariante quebrado na fase, ao_violar: rebaixar";
-            Log.erro("paralelo (sombra_ordenada): " + rebaixado + ". A dimensao fica em serie ate o proximo boot. Confira a"
-                    + " conservacao antes de religar.", null);
+            rebaixado = falha ? "falha na fase, ao_falhar: rebaixar" : "violacao ou invariante quebrado na fase, ao_violar: rebaixar";
+            try {
+                if (falha && c.res != null && c.res.temFalha()) {
+                    rebaixado = "falha na fase (" + c.res.falhas.get(0) + "), ao_falhar: rebaixar";
+                }
+                Log.erro("paralelo (" + (c.paralela ? "paralelo" : "sombra_ordenada") + "): " + rebaixado + ". A dimensao fica em serie ate o proximo boot. Confira a"
+                        + " conservacao antes de religar.", null);
+            } catch (Throwable t) {
+                // a dimensao ja esta marcada; so o texto ficou curto
+            }
         }
         return null;
     }
@@ -250,15 +508,20 @@ final class OrdenadaJogo {
         return Juncao.emergencia(lotes);
     }
 
-    private static RuntimeException crash(Juncao.Resultado res, int violacoes, boolean invariante) {
+    private static RuntimeException crash(Cauda c) {
+        String modo = c.paralela ? "paralelo" : "sombra_ordenada";
         Juncao.Falha f = null;
-        for (Juncao.Falha x : res.falhas) {
-            if (f == null || (f.erro == null && x.erro != null)) {
-                f = x;
+        if (c.res != null) {
+            for (Juncao.Falha x : c.res.falhas) {
+                if (f == null || (f.erro == null && x.erro != null)) {
+                    f = x;
+                }
             }
         }
-        String texto = f != null ? "paralelo (sombra_ordenada), ao_falhar: parar: " + f
-                : "paralelo (sombra_ordenada), ao_violar: parar: " + (violacoes > 0 ? violacoes + " violacao(oes) de guarda na fase" : "invariante da fase quebrado");
+        String texto = f != null ? "paralelo (" + modo + "), ao_falhar: parar: " + f
+                : c.falhaNaFase ? "paralelo (" + modo + "), ao_falhar: parar: um lote terminou com erro ou com a thread morta (a juncao nao chegou a registrar a falha)"
+                : "paralelo (" + modo + "), ao_violar: parar: " + (c.violacoes > 0 ? c.violacoes + " violacao(oes) de guarda na fase"
+                        + (c.paralela ? " (pedidos delegados: a operacao rodou na thread do servidor; veja o log)" : "") : "invariante da fase quebrado");
         Throwable causa = f != null && f.erro != null ? f.erro : new IllegalStateException(texto);
         CrashReport cr;
         try {
@@ -266,7 +529,7 @@ final class OrdenadaJogo {
         } catch (Throwable t) {
             // sem crash-report (nao montou): o 'parar' vale assim mesmo, com uma excecao simples (revisao do passo 4, m1);
             // lancar daqui faria o GanchosParalelo.fimLaco tratar como erro nosso e engolir a parada
-            RuntimeException e = new RuntimeException(texto + " (crash-report nao montado: " + t + ")", causa);
+            RuntimeException e = new RuntimeException(texto + " (crash-report nao montado: " + Juncao.texto(t) + ")", causa);
             e.addSuppressed(t);
             return e;
         }
@@ -274,10 +537,14 @@ final class OrdenadaJogo {
             if (f != null && f.lote != null && f.item >= 0 && f.item < f.lote.tamanho() && f.lote.tile(f.item) instanceof TileEntity) {
                 ((TileEntity) f.lote.tile(f.item)).func_145828_a(cr.makeCategory("Block entity being ticked"));
             }
-            CrashReportCategory c = cr.makeCategory("Hoshiestar paralelo (Degrau B)");
-            c.addCrashSection("Modo", "sombra_ordenada");
-            c.addCrashSection("Motivo", texto);
-            c.addCrashSection("Falhas", String.valueOf(res.falhas));
+            CrashReportCategory cat = cr.makeCategory("Hoshiestar paralelo (Degrau B)");
+            cat.addCrashSection("Modo", modo);
+            cat.addCrashSection("Motivo", texto);
+            cat.addCrashSection("Falhas", c.res == null ? "[]" : String.valueOf(c.res.falhas));
+            if (c.fase != null) {
+                cat.addCrashSection("Pedidos delegados (violacoes)", String.valueOf(c.fase.pedidos));
+                cat.addCrashSection("Invariantes da fase", String.valueOf(c.fase.invariantes));
+            }
         } catch (Throwable t) {
             // o crash-report sai assim mesmo
         }

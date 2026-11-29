@@ -1,12 +1,13 @@
 # Paralelo (Degrau B): fase paralela sincronizada com barreira
 
-Estado deste documento: **passos 1 a 5 do plano** (`docs/09-plano-degrau-b.md`, secoes 10 e 11). Existem os
+Estado deste documento: **passos 1 a 6 do plano** (`docs/09-plano-degrau-b.md`, secoes 10 e 11). Existem os
 pre-requisitos sem fase (as chaves do `hoshiestar.yml`, as recusas de boot, o comando `hoshie paralelo` e a correcao do
 lado do FML), o **nucleo de concorrencia sem Minecraft** (secao 6), as ferramentas de teste (secao 7), o **modo
-`sombra`** (secao 8: classificacao das regioes, guardas que so contam, invariantes, coleta dos fatos do jogo no boot) e o
-**modo `sombra_ordenada`** (secao 9: lotes, adiados e juncao, rodados pela thread do servidor sozinha).
-**O nucleo de concorrencia ainda nao esta ligado ao jogo**: nenhuma thread de regiao e criada (passo 6).
-Com tudo no padrao (`paralelo.ligado: false`) o servidor se comporta como antes.
+`sombra`** (secao 8: classificacao das regioes, guardas que so contam, invariantes, coleta dos fatos do jogo no boot), o
+**modo `sombra_ordenada`** (secao 9: lotes, adiados e juncao, rodados pela thread do servidor sozinha) e o **modo
+`paralelo`** (secao 10: threads de regiao ticam os lotes; guardas em modo ativo; regra de parada).
+**Liberar classes em producao e os testes de conservacao com a fase rodando sao do passo 7**: ate la o modo `paralelo` so
+foi exercitado em copia de teste. Com tudo no padrao (`paralelo.ligado: false`) o servidor se comporta como antes.
 
 Termos: *thread* = uma linha de execucao do programa; *thread do servidor* = a que roda o laco de ticks; *tile* = bloco
 com logica propria (bau, mesa de encantamento); *regiao* = grupo de chunks vizinhos que o orcamento (Degrau A) mede junto;
@@ -17,7 +18,7 @@ com logica propria (bau, mesa de encantamento); *regiao* = grupo de chunks vizin
 | Chave | Padrao | Faixa / valores | O que e |
 |---|---|---|---|
 | `ligado` | `false` | true/false | Interruptor. `false` = comportamento original; nenhum gancho roda. Lido so no boot. |
-| `modo` | `sombra` | `sombra`, `sombra_ordenada`, `paralelo` | Os tres modos do plano (secao 2). Os dois ultimos exigem `parada.ligado: true`. `paralelo` ainda recusa (passo 6). |
+| `modo` | `sombra` | `sombra`, `sombra_ordenada`, `paralelo` | Os tres modos do plano (secao 2). Os dois ultimos exigem `parada.ligado: true`; `paralelo` exige tambem `chunkmap.cache4Seguro: true`. |
 | `dimensao` | `0` | um numero | Uma dimensao so. Tem de existir. |
 | `threads` | `3` | 1 a 6 | Threads de regiao (a thread do servidor nao pega lote). |
 | `classes` | vazio | `mesa`, `bau`, `bau_ender`, separadas por virgula | Vazio = fase vazia. `funil` so entra com o passo 8 do plano (onda 2, condicional). |
@@ -81,7 +82,7 @@ Esqueleto: so informa. Console, RCON e operador de nivel 4, como o resto do `hos
 - `hoshie paralelo` ou `hoshie paralelo estado`: ligado/desligado, modo configurado e efetivo, valores das chaves, classes
   efetivas e tiradas por trava; com o recurso aceito, do ultimo tick: regioes elegiveis de quantas tem tile, tiles no
   contexto da fase de quantos validos, lotes sujos; tempo da classificacao (media e pior); invariantes quebrados; e os
-  contadores das guardas por operacao e resultado (secao 8.2). Espera por thread e tempo da fase sao do passo 6;
+  contadores das guardas por operacao e resultado (secao 8.2). No modo `paralelo`, os numeros da fase (secao 10.8);
 - `hoshie paralelo motivos [n]`: os motivos de recusa do boot (ate `n`) e os motivos de inelegibilidade de regiao, somados
   por tick, mais comuns primeiro, com uma posicao de exemplo (nunca nome de jogador);
 - `hoshie paralelo modo [m]`: sem argumento mostra o modo; com argumento valida o nome e responde que mudar o modo em
@@ -89,8 +90,8 @@ Esqueleto: so informa. Console, RCON e operador de nivel 4, como o resto do `hos
 
 - `hoshie paralelo congelar [tick]`: **so com `-Dhoshiestar.paralelo.teste=true`** (passo 2; secao 7 abaixo). Sem a
   propriedade o subcomando nao existe (cai no uso) e a ajuda nao o cita.
-- `hoshie paralelo injetar quebrar [x y z]`: idem, so com a propriedade (passo 4; secao 9.7). Os outros `injetar`
-  (`escrever`, `carregar`, `erro`, `dormir`, `erro_serie`) sao do passo 6 e caem no uso.
+- `hoshie paralelo injetar quebrar [x y z]`: idem, so com a propriedade (passo 4; secao 9.7);
+- `hoshie paralelo injetar erro | erro_serie | escrever | carregar | dormir <ms>`: idem (passo 6; secao 10.7).
 
 `hoshie status` e o resumo do boot dizem `paralelo: RECUSADO` (e nao "ligado") quando o recurso esta ligado no config e
 recusado (achado menor do passo 1, corrigido no passo 3 com `Recursos.Estado.recusado()`). Linha de estado:
@@ -139,15 +140,16 @@ if ((thr.getName().equals("Server thread")) || hoshiestar.paralelo.Paralelo.ehTh
   `TesteParaleloBytecode` agora aceita o `MinecraftServer` citando o paralelo, so o `Congelar`, com as duas chamadas do
   tick atras de `Congelar.TESTE` seguido de `IFEQ`;
 - `TesteNucleoCasos` e `TesteNucleoCarga`: o nucleo de concorrencia (secao 6.5).
+- `TesteFaseParalela` e `TesteParaleloJogo` (passo 6): o modo paralelo (secao 10.9).
 
 **Nao verificado**: `getEffectiveSide` em execucao dentro do jogo (precisa de servidor; aqui so o bytecode e o criterio de
 nome foram conferidos); o custo do teste novo no JIT; "desligado igual ao jar anterior" em tres medianas (criterio de
 pronto do passo 1, medicao do coordenador, D-62).
 
-## 6. Nucleo de concorrencia (passo 5 do plano; ainda desligado do jogo)
+## 6. Nucleo de concorrencia (passo 5 do plano; ligado ao jogo pela `FaseParalela`, secao 10)
 
 Pacote `hoshiestar.paralelo`, sem nenhuma classe do Minecraft, do Bukkit ou do Forge (conferido pelo
-`TesteParaleloBytecode`). Quem usa entrega as regioes por uma interface e recebe o resultado; o jogo so entra no passo 6.
+`TesteParaleloBytecode`). Quem usa entrega as regioes por uma interface e recebe o resultado; o jogo entra pela `FaseParalela` (secao 10).
 
 Termos: *lote* = os tiles de uma regiao neste tick, na ordem original; *item* = um tile do lote; *trabalhador* = thread de
 regiao; *barreira* = a thread do servidor espera todos os lotes fecharem; *ponto seguro* = o intervalo entre dois itens,
@@ -276,9 +278,9 @@ pego (na rodada de 2026-11-27, com a suite completa rodando ao mesmo tempo na ma
 anterior, com 32, deixou escapar uma vez `acorda_na_fase_vazia`, cujo teste lia o contador cedo demais e foi corrigido).
 Com `--sonda` roda so a `TesteNucleoSonda` contra cada defeito (o dente da sonda sozinha). Leva uns 25 a 45 minutos e nao roda dentro do `servidor/test.sh`: rode quando mexer no nucleo ou nos testes.
 
-**Nao verificado**: nada disto rodou dentro do jogo; o custo por item do ponto seguro e da contagem (duas leituras e uma
-escrita `volatile` por item) nao foi medido; o tamanho de pilha certo para as threads de regiao (o nucleo aceita o valor,
-ninguem o escolheu); o comportamento com as classes do jogo sendo carregadas pela primeira vez numa thread de regiao.
+**Nao verificado** (passo 5; o que o passo 6 fechou esta na secao 10.10): o custo por item do ponto seguro e da contagem
+(duas leituras e uma escrita `volatile` por item) nao foi medido sozinho; o comportamento com as classes do jogo sendo
+carregadas pela primeira vez numa thread de regiao.
 
 ## 7. Ferramentas de teste (passo 2 do plano)
 
@@ -654,3 +656,285 @@ de y = 0, na camada funda do AkashicBellow, que as ferramentas de mundo nao leem
   partir do mundo salvo de O4).
 - **`injetar quebrar`** (O4b): bau com 5 lingotes, ja despachado; quebrado em serie; lote sujo, rodou em serie na juncao
   (12 tiles); o bau foi o unico pulado pela reconferencia (nao ticou); os 5 lingotes no chao; contagem das ilhas igual.
+
+## 10. Modo paralelo (passo 6 do plano)
+
+Com `paralelo.ligado: true`, `modo: paralelo`, `parada.ligado: true` (decisao 38c), `chunkmap.cache4Seguro: true` (decisao
+39b) e o recurso aceito no boot, a classificacao e o despacho sao os do `sombra_ordenada` (secao 9). A diferenca: depois do
+laco de tiles, quem tica os lotes sao as **threads de regiao** (`threads`, padrao 3; "Hoshiestar Regiao #i", `daemon`),
+ao mesmo tempo; a thread do servidor **nao pega lote**: espera na barreira e atende os pedidos delegados. Depois, a
+juncao e a politica sao as mesmas do `sombra_ordenada`. Com `classes` vazio a fase roda vazia (passa pela barreira sem
+acordar ninguem).
+
+Termos novos: *guarda em modo ativo* = a guarda deixa de so contar e passa a agir; *pedido delegado* = a thread de regiao
+nao roda a operacao proibida: entrega para a thread do servidor rodar e espera o resultado; *portao* = onde uma thread que
+nao e a do servidor nem de regiao espera a barreira passar; *monitor* = a trava de um bloco `synchronized`.
+
+### 10.1 Classes
+
+| Classe | Papel | Minecraft? |
+|---|---|---|
+| `Jogo` (interface) | o que a fase pede ao jogo: log, o monitor do gerenciador de plugins, fechar a vez do orcamento, entregar o tempo de um lote, foto dos invariantes, marca do vigia, "sou a thread principal?" (estilo `orcamento/Jogo.java`) | nao |
+| `FaseParalela` | liga `Barreira` + `Lote` + `Guardas`: `abrir`, `rodar`, `fechar` (thread do servidor); `guarda`, `leituraForaDoDono`, `delegar`, portao (qualquer thread); `parar` (parada do servidor); sinais | nao |
+| `Diagnostico` | so com a propriedade de teste: que threads de fora chegam a cada guarda | nao |
+| `ParaleloJogo` | o `Jogo` de verdade, a fase do servidor, o tick de um tile numa thread de regiao, os `injetar` de teste | sim |
+| `Delegados` | a segunda chamada de cada patch: o pedido delegado cuja operacao e o proprio metodo original (uma classe `Op...` por metodo) | sim |
+
+Como a `FaseParalela` nao cita o Minecraft, os casos do nucleo (passo 5) rodam de novo com as classes que o servidor usa de
+verdade e um jogo falso (`TesteFaseParalela`, secao 10.9).
+
+### 10.2 O tick, passo a passo
+
+1. `abrir` (antes do laco, W:2533): classificacao (igual); `FaseParalela.abrir`: confere o monitor do gerenciador de
+   plugins e abre a barreira (MONTANDO). **Recusou** (parada em curso, thread de regiao morta, monitor ausente ou trocado):
+   nada e despachado neste tick; tudo em serie, com as guardas contando como no modo sombra; o `estado` diz "paralelo SEM
+   FASE neste tick" e o motivo.
+2. Laco original: despacho para os lotes, como no `sombra_ordenada` (com a pergunta ao firewall). Escrita em serie numa
+   regiao elegivel suja o lote dela.
+3. Fim do laco (`fimLaco`, W:2594), `FaseParalela.rodar`: fecha a vez do orcamento (`GanchosOrcamento.fimLaco`); foto dos
+   invariantes; marca do vigia "fase paralela, N lote(s)" (`Marcas.tile`); `Guardas.fase = RODANDO`; `Barreira.rodar`
+   publica os lotes limpos (os mais caros primeiro: o custo e o da regiao no orcamento) e so volta com todos fechados;
+   `Guardas.fase = FECHADA` (num `finally`); foto de novo; o tempo de cada lote, medido na thread de regiao, vai para a
+   conta da regiao no orcamento (`Nucleo.tempoDeLote`, so a thread do servidor). Lote que ja chegou sujo nao e publicado.
+4. Juncao (`Juncao.juntar`) e politica (`ao_falhar`, `ao_violar`), como na secao 9. Cada pedido delegado da fase e uma
+   violacao e vai ao log com a operacao, a posicao, **as duas regioes** (a do lote e a do alvo), o tile da vez, a thread
+   de regiao, a thread em que a operacao rodou e o valor de `isPrimaryThread()` nela, e a pilha de quem pediu.
+5. `FaseParalela.fechar` (num `finally`): a barreira volta a FECHADA.
+
+A espera de teste do orcamento (`hoshie regioes teste`) e paga uma vez por lote, na thread de regiao. O tile de lote nao
+passa pelo gancho do orcamento, pelo `tickTimer` do Spigot nem pelo `tilesTicked` (como no `sombra_ordenada`).
+
+### 10.3 Guardas em modo ativo
+
+A decisao continua sendo a de `Guardas.decidir` (secao 8.2). So com `Guardas.fase == RODANDO` (valor que so a
+`FaseParalela.rodar` escreve, em volta da barreira) a guarda age:
+
+| Quem chega a guarda com a fase rodando | O que acontece |
+|---|---|
+| Thread de regiao, operacao permitida no proprio dono (leitura, `func_147453_f`, `markTileEntityChunkModified`) | segue na propria thread |
+| Thread de regiao, ponto adiado (os 15 da secao 9.3) | anota no lote **da propria thread** |
+| Thread de regiao, operacao proibida ou fora do dono | **pedido delegado**: a guarda devolve verdadeiro e o patch volta com o que `Delegados` devolver. O metodo original roda na thread do servidor, com os outros trabalhadores parados entre dois tiles |
+| Thread do servidor (so roda codigo de jogo na fase quando atende um pedido) | passa direto por todas as guardas |
+| Outra thread, em escrita, carga de chunk, ponto adiado ou salvamento | **portao**: espera a barreira e segue |
+| Thread de E/S de chunks do Forge | nao espera (secao 10.6) |
+
+Os patches ficaram no formato `if (Paralelo.LIGADO && Guarda.x(this, ...)) return Delegados.x(this, ...);` (para metodo
+`void`, `{ Delegados.x(...); return; }`). Fora do modo paralelo toda guarda devolve falso: o metodo original roda ali
+mesmo, como antes (conferido no `TesteParaleloBytecode`: `true` so sai da camada ativa, e a camada ativa so e alcancada
+depois do teste `fase == RODANDO`).
+
+- **Leitura** (`getBlock`, `getTileEntity`): conferida 1 a cada `leitura_amostra` leituras do lote (0 = nenhuma; com a
+  propriedade de teste, todas). Leitura fora do dono vista = pedido delegado (a leitura roda na thread do servidor).
+- **Evento do Bukkit** (`callEvent`): sincrono e sem ouvinte volta sem entrar no `synchronized`. Com ouvinte, assincrono ou
+  com a lista ilegivel: o `callEvent` roda na thread do servidor. **Nenhum ouvinte de plugin roda em thread de regiao**
+  (decisao 38f). `EventBus.post` do Forge: sempre delegado.
+- **O que o pedido suja:** operacao com posicao suja o lote da regiao alvo (ele para no fim do tile corrente e o resto
+  roda em serie na juncao). Operacao sem posicao (evento, salvamento, lista de tiles) ou em outro mundo suja **todos** os
+  outros lotes da fase: o codigo de terceiros que roda nela pode escrever em qualquer regiao.
+- **Monitor (decisao 39f):** `Barreira.pedir` e `Barreira.portao` tem um ponto de chamada cada (`FaseParalela.delegar` e
+  `FaseParalela.esperarNoPortao`), e os dois passam sempre o monitor do gerenciador de plugins: o objeto que
+  `Bukkit.getPluginManager()` devolve, que tem de ser um `SimplePluginManager` (e o `this` do `synchronized` do
+  `callEvent`). Sem ele, ou se ele for trocado depois da primeira fase, a fase nao abre. Consequencia: **toda operacao
+  delegada roda dentro desse monitor** (o nucleo a roda em `synchronized (monitor)`).
+- **Contexto por thread (revisao do passo 4, m10):** o contexto de uma thread de regiao e o `Lote` que ela esta ticando
+  (`ThreadRegiao.trabalhoDaVez()`): regiao, cache "secao -> regiao", contador de leituras e adiados ficam no lote. Os
+  campos de um valor so (`GanchosParalelo.loteDaVez`, `Guardas.regiaoAberta`/`loteAberto`, `Registro.tileDaVez`, as fotos
+  por tile, o cache de regiao de `GanchosParalelo`, o `Painel`) continuam sendo so da thread do servidor; nenhum caminho
+  de thread de regiao os le ou escreve (conferido no bytecode).
+
+### 10.4 Juncao e politica: o que mudou
+
+- **Lote sem fecho nao e tocado** (m10): a juncao le o `Fecho` antes de qualquer campo do lote. E a escrita do fecho, feita
+  pelo trabalhador depois da ultima escrita dele no lote, que da a thread do servidor a visao do que ele escreveu.
+- **Adiados com limite** (m10): a juncao aplica os adiados que o lote tinha na entrada; se um adiado aplicado anotar outro
+  (contexto aberto por engano), os novos nao sao aplicados e vira falha, em vez de a thread do servidor nunca sair.
+- **Fase abortada** (parada do servidor): a juncao so aplica os adiados do que rodou; nenhum tile roda mais, nem o resto
+  de lote sujo, nem o lote que sobrou sem comecar.
+- **O `parar` nao some mais** (revisao 2 do passo 4, n1): o que o fim do laco apurou (falha, violacao, invariante) fica em
+  campos simples antes de qualquer texto ou log; a decisao sai deles. O `toString` de uma excecao de terceiros nao e mais
+  chamado sem protecao (`Juncao.texto`), o log da falha tem `try` proprio, e se o texto do motivo ou o crash-report nao
+  puderem ser montados o `parar` sai com uma excecao simples. Vale para `sombra_ordenada` e `paralelo`.
+- **Erro nosso com lotes publicados e sem a fase de volta** (por exemplo falta de memoria dentro da barreira): nao se sabe
+  se ha thread de regiao dentro de um lote; nada roda em serie (seria o mesmo tile em duas threads) e o servidor para,
+  qualquer que seja a politica.
+- Uma excecao num tile de lote segue sempre `ao_falhar`. O ramo `removeErroringTileEntities` do Forge (apagar o bloco e
+  seguir) so vale para tile em serie, no `catch` do laco original.
+
+### 10.5 Parada com a fase aberta (secao 7 do plano)
+
+Patch no comeco de `MinecraftServer.stopServer` (MS:561), antes de os plugins serem desligados e de qualquer salvamento:
+`GanchosParalelo.antesDeParar()` -> `FaseParalela.parar(10 s)`.
+
+| Quem chama `stopServer` | O que acontece |
+|---|---|
+| A thread do servidor (`stop`, crash) | nunca ha fase rodando. Fase esquecida em MONTANDO e descartada sem esperar ninguem; as threads de regiao acabam |
+| O gancho de desligamento com a parada ligada (SIGTERM, caso normal) | o gancho pede ao laco que pare e espera; o laco termina o tick com a fase inteira e a thread do servidor salva (caso de cima) |
+| Outra thread com a fase rodando (o gancho desistiu de esperar o laco; o vigia do Spigot pediu a saida) | **fase abortada**: ninguem pega outro tile, nenhuma fase nova abre, os pedidos pendentes ainda sao atendidos. Espera os trabalhadores ate **10 s** (prazo fixo). Depois segue e salva. Se algum continua no meio de um tile, o log (e a saida de erro) lista "CONSERVACAO SUSPEITA so nestas regioes", com o tile (decisao 38d) |
+
+Thread de regiao que nao acabou no prazo mas nao estava no meio de um tile (sem lote aberto, ou parada entre dois tiles)
+**nao** e regiao suspeita (aviso do passo 5). Os 10 s contam dentro de `parada.espera_salvar_segundos` (quem chama ja e o
+dono do salvamento); a `MaquinaDeParada` nao foi alterada. O `estado` mostra o prazo e o que a ultima parada achou.
+
+### 10.6 Thread de E/S de chunks e outras threads do servidor (decisao 41d)
+
+Leitura de codigo: o estagio 1 da carga assincrona (`ChunkIOProvider.callStage1` -> `AnvilChunkLoader.loadChunk__Async` ->
+`readChunkFromNBT`) so monta um chunk que ainda nao foi publicado (blocos, luz, biomas); tiles, entidades e ticks
+agendados sao do estagio 2, que roda na thread do servidor. No jar final do modpack o `readChunkFromNBT` e trocado pelo
+ChunkAPI (`DataRegistryImpl.readChunkFromNBT`), que nao foi lido ate o fim. A thread do servidor pode esperar essa thread
+(`AsynchronousExecutor.Task.initSync`, quando pede em serie um chunk cuja carga assincrona ja comecou). Por isso, se uma
+thread "Chunk I/O Executor Thread-N" chegar a uma guarda com a fase rodando, ela **nao espera no portao** (as duas ficariam
+presas): passa, conta, registra a pilha da primeira vez e levanta um sinal (a dimensao fica em sombra por `sinal_ticks`).
+O resultado medido no modpack esta na secao 10.10.
+
+### 10.7 `injetar` (teste, so com `-Dhoshiestar.paralelo.teste=true`)
+
+| Comando | O que faz |
+|---|---|
+| `injetar erro` | o primeiro tile de lote ticado por uma thread de regiao lanca uma excecao |
+| `injetar erro_serie` | com lotes ja montados, o laco em serie lanca (`ReportedException` "Ticking block entity") da linha do despacho, fora do `try` do laco (o ramo `removeErroringTileEntities` nao a engole); se nenhum tile em serie vier depois do despacho naquele tick, lanca no fim do laco, antes da fase. A fase fica em MONTANDO |
+| `injetar escrever` | um tile de lote chama `setBlockMetadataWithNotify` num bloco carregado de outra regiao (o spawn), com o metadado que ja esta la: o mundo nao muda |
+| `injetar carregar` | um tile de lote chama `loadChunk` de um chunk nao carregado, 40 chunks ao lado |
+| `injetar dormir <ms>` | um tile de lote dorme na thread de regiao |
+| `injetar quebrar [x y z]` | secao 9.7 |
+
+### 10.8 Comando e painel
+
+`hoshie paralelo estado` no modo paralelo mostra, alem das linhas do `sombra_ordenada`: threads de regiao e o estado de
+cada uma; fases (vazias, esquecidas em MONTANDO); lotes publicados; threads acordadas; espera da thread do servidor na
+barreira (media e pior); despejos; threads mortas; fases abortadas; pedidos delegados; esperas no portao (e pela excecao
+do monitor); threads de E/S de chunks vistas numa guarda; adiados anotados por thread de regiao; leituras conferidas; o
+prazo da parada e o que a ultima parada achou. Com a propriedade de teste: as threads de fora vistas em cada guarda.
+`hoshie paralelo modo` continua so informando (a troca de modo em execucao nao foi feita).
+
+Sinais novos (a dimensao fica em sombra por `sinal_ticks`): espera da barreira acima do aviso (um despejo ou mais na
+fase); thread de E/S de chunks numa guarda com a fase rodando; `callEvent` num gerenciador de plugins que nao e o do
+monitor declarado.
+
+### 10.9 Testes
+
+- `TesteFaseParalela` (sem Minecraft; JDK 8 e 21; dose curta com `--rapido`): os casos do nucleo do passo 5 repetidos com
+  `FaseParalela`, `Lote`, `Juncao` e `Guardas`, com um jogo falso atras da interface `Jogo`. As chamadas as guardas sao
+  feitas como os patches fazem (a guarda e, se ela mandar, o pedido com "o metodo original"). Casos: fase vazia (nenhuma
+  thread acordada, vez do orcamento fechada, marca do vigia); cada tile exatamente uma vez com 1 a 4 threads (ordem
+  interna, uma thread por lote, a fase so termina com todos, tempo entregue pela thread do servidor); ordem de pega pelo
+  custo; adiados no lote da propria thread; leituras (amostra 0, 64 e todas; cache de regiao por lote com 4 threads); erro
+  num tile; tile que dorme (um despejo por fatia, ninguem interrompido, sinal); pedido delegado (roda na thread do
+  servidor com `isPrimaryThread` verdadeiro, nunca junto com outro trabalhador, suja o lote alvo, excecao devolvida, tres
+  juntos por ordem de chave, aninhado, espera longa, sem posicao suja todos, trabalhador sem monitor pelo
+  `ThreadMXBean`); portao (thread estranha espera a barreira; com o monitor e um pedido delegado; fase que nao abre sem
+  monitor ou com monitor trocado; thread de E/S de chunks); invariante quebrado com e sem pedido; lote sujo antes da
+  fase; tempo e espera de teste; erro nosso antes de publicar e depois da barreira; parada na thread do servidor (fase em
+  MONTANDO, prazo zero: thread sem lote nao e suspeita), parada de outra thread com todos parando e com um trabalhador
+  preso (volta no prazo, so a regiao dele e suspeita). **Nao montado:** a morte de uma thread de regiao (o `Lote` nao
+  deixa nada escapar de `ticar` e o relogio da fase e so `System.nanoTime()`); fica coberta pelo `TesteNucleoCasos` e pelo
+  fecho MORREU do `TesteJuncao`.
+- `TesteParaleloJogo` (classes REAIS do build rapido, com `-Dhoshiestar.paralelo.teste=true`): threads de regiao ticando
+  lotes despachados pelo `OrdenadaJogo`; adiados (`playRecord`, `addBlockEvent`) anotados na thread de regiao e aplicados
+  na juncao; pedidos delegados pelos metodos de verdade (`markTileEntityChunkModified`, `getTileEntity`, sorteio no
+  `world.rand`, `EventBus.post`, `callEvent` com ouvinte: o ouvinte roda na thread do servidor e dentro do monitor;
+  `loadChunk` presente e ausente); o `parar` com excecao de `toString` quebrado, nos modos `paralelo` e `sombra_ordenada`
+  (n1); `rebaixar`; `injetar dormir`, `erro` e `erro_serie` (a fase em MONTANDO nao segura a parada); parada de outra
+  thread com um trabalhador preso (espera os 10 s e segue; so a regiao dele e suspeita).
+- `TesteJuncao`: lote sem fecho nao e tocado; adiado que anota outro na juncao (m10).
+- `TesteFaseJogo` e `TesteAdiadosJogo`: os 12 pontos da revisao 2 do passo 4 (n2) ganharam caso (firewall com o mundo do
+  laco, firewall ilegivel, invariante da fase, erro nosso dentro da fase, `rebaixar`, contexto do tile no lote,
+  emergencia com a fase fechada, efeito com jogador, `callEvent` no modo sombra, de thread estranha e com lista ilegivel).
+- `TesteParaleloBytecode`: as provas da secao 10.3 (toda entrada na camada ativa depois de `fase == RODANDO`; `true` so
+  sai da camada ativa; so `FaseParalela.rodar` escreve RODANDO; um ponto de chamada de `pedir` e um de `portao`, com o
+  campo `monitor`; nada do contexto da thread do servidor nos caminhos de thread de regiao; cache de regiao so em campos
+  do `Lote`; lista revisada do que `ParaleloJogo`, `Delegados` e as operacoes chamam no jogo; a marca do vigia so no ramo
+  da thread do servidor; o relogio da fase e so `System.nanoTime()`).
+- `TesteCongelar`, `TesteRecusas`, `TesteParaleloConfig`: os `injetar` novos; `paralelo` aceito com a parada e o H01,
+  recusado sem um deles.
+- **Prova dos testes:** `src/test/paralelo/mutacoes-jogo.py` poe um defeito por vez nos adaptadores e na ligacao e roda
+  os testes do mais rapido ao mais lento: 22 do passo 4, os 12 do revisor (n2) e 37 do passo 6 (monitor nulo no pedido e
+  no portao, fase que abre sem monitor, cache de regiao compartilhado, pedido que nao suja, lote sujo publicado, preso
+  sem lote como suspeito, thread de E/S que espera, adiados de lote sem fecho, adiados sem limite, resto em serie em fase
+  abortada, violacao que nao chega a politica, o n1 de volta, ouvinte em thread de regiao, e outros).
+
+### 10.10 Resultado no modpack (2026-11-28, carga sintetica: indicacao)
+
+Copia nova de `prepare-test-env.sh` (`degrauB/p6/copia`), 127.0.0.1, modo offline; o mundo base (as ilhas do passo 4) e
+copiado para a copia a cada boot e cada boot parte do mundo salvo pelo anterior (a base nunca e alterada; assim cada boot
+tambem prova que o mundo religa). Tres bots parados mantem as ilhas carregadas; so a ilha A e elegivel: **um lote de 12
+tiles por tick**. Config da copia: `orcamento` em `medir`, `parada.ligado: true`, `chunkmap.cache4Seguro: true`,
+`paralelo.modo: paralelo`, 3 threads, `aquecimento_ticks: 100`, `sinal_ticks: 200`, com
+`-Dhoshiestar.paralelo.teste=true` (todas as leituras conferidas). O servidor de teste roda em Java 21.
+
+| Boot | O que | Resultado |
+|---|---|---|
+| fase vazia (`classes` vazio) | aceito no boot; 8.400 fases em 7 min | todas vazias; nenhuma thread de regiao acordada; pedidos, portao, despejos, mortes, invariantes, "seria ilegal" e erros nossos = 0; espera na barreira 0,001 ms por fase (pior 0,092 ms); `stop`, parada limpa |
+| `injetar escrever` + `carregar` (onda 1) | a mesa de encantamento da ilha A, na thread "Hoshiestar Regiao #2", escreve o metadado de um bloco do spawn (outra regiao) e pede a carga de um chunk nao carregado | 2 violacoes no log, cada uma com a operacao, a posicao, a regiao do lote e a regiao alvo, o tile, a pilha de quem pediu e "a operacao rodou na thread 'Server thread' (isPrimaryThread() = true)"; o chunk foi carregado pela thread do servidor; crash-report "Hoshiestar paralelo: violacao na fase" (com a secao do paralelo); parada limpa em 3,7 s |
+| `injetar erro` | excecao num tile de lote, na thread de regiao | crash-report "Ticking block entity" com a excecao na causa; parada limpa; partiu do mundo salvo pelo boot anterior (religou) |
+| `injetar erro_serie` | um bau de uma regiao em serie lanca com o lote ja montado | o laco sai sem a fase; a fase em MONTANDO nao segurou a parada: salvamento comecou no mesmo segundo e terminou em 3,6 s |
+| `injetar dormir 20000` | um tile de lote dorme 20 s | despejos da barreira aos 5,0, 10,0 e 15,0 s, com o tile e a pilha da thread de regiao; ninguem interrompido; o vigia relata o tick lento com a marca da fase; depois, sinal "espera da barreira acima do aviso" (a fase roda vazia por `sinal_ticks`) |
+| `stop` com a fase rodando | `dormir 8000` e `stop` no console | o `stop` e lido depois da fase; parada limpa |
+| SIGTERM com a fase rodando (parada ligada) | `dormir 8000` e `kill -TERM` | o gancho pede a parada e espera; o laco termina o tick com a fase inteira; a thread do servidor salva (3,2 s) e chega a saida em 15 s; nenhuma fase abortada |
+| SIGTERM com trabalhador preso (`espera_laco_segundos: 5`, `dormir 120000`) | o gancho desiste do laco em 5 s e chama `stopServer` | fase abortada; espera os 10 s; "CONSERVACAO SUSPEITA so nestas regioes: regiao 2 ... TileEntityEnchantmentTable em (4010, 4, 4008)"; o salvamento passa pelo portao ("a fase foi abortada"); salvou (15,6 s ao todo) e a JVM saiu com a thread do servidor ainda na barreira |
+| vigia do Spigot (prazo de 20 s na copia, `dormir 120000`) | "The server has stopped responding!"; sem script de reinicio, o vigia manda sair | o gancho reconhece o vigia e salva sem esperar o laco; mesma sequencia de cima (15,1 s); regiao 2 listada |
+| boot com `parada.ligado: false` | `modo: paralelo` | "RECUSADO no boot ... modo 'paralelo' exige parada.ligado: true"; nenhum gancho roda |
+
+- **Conservacao** (itens nos baus e no chao das tres ilhas, por tipo): igual a base depois de **cada** parada (13 mundos
+  salvos), inclusive nos dois em que a regiao da ilha A foi listada como suspeita.
+- **Fase com lote** (boot do `dormir`, 1.343 ticks com lote antes da injecao): 0,335 ms por tick com lote (lotes 0,281,
+  juncao 0,030), contra 0,09 ms no `sombra_ordenada` (passo 4): com um lote de 12 tiles vanilla, entregar o lote a outra
+  thread custa mais do que tica-lo. Espera na barreira 0,098 ms por fase em media, pior 5,7 ms. 67 eventos de bloco do bau
+  de ender anotados por threads de regiao e aplicados na juncao. Violacoes, portao, invariantes, falhas e erros nossos = 0.
+- **Custo da fase vazia** (JFR de 5 min, servidor quase ocioso, 2.061 amostras da thread do servidor): codigo do paralelo
+  em algum quadro em 1,60% das amostras, no topo em 1,21% (a maior parte e a classificacao, que ja existe no modo
+  sombra); a fase em si (`FaseParalela`, `Barreira`, `ParaleloJogo`, fim do laco) em 0,29% e 0,19%. Mediana do tick no
+  mesmo intervalo: 6,5 ms (15 leituras de `forge tps`). Sem comparacao com o desligado neste passo (e do passo 9).
+- **Threads de fora nas guardas** (diagnostico de teste, em 13 boots com bots entrando e sendo teleportados): `Netty IO`
+  (`callEvent`, `EventBus.post`, `sendPacket`), threads do plugin TAB (`sendPacket`), `User Authenticator` (`callEvent`)
+  e um `pool-N-thread-M` (`EventBus.post`, algumas vezes com a fase rodando). **Nenhuma thread de E/S de chunks chegou a
+  guarda nenhuma**, e nenhuma thread de fora chegou a guarda de escrita, de leitura, de carga de chunk ou de salvamento
+  (fora o gancho de desligamento na parada forcada, que passou pelo portao aberto). Evento e pacote de thread de fora nao
+  passam pelo portao (secao 8.2).
+- **Classes finais** (dump do boot da fase vazia): `TesteBytecodeFinal` 37/37. Codigo de terceiros injetado ANTES da
+  guarda, que por isso roda na thread de regiao antes de a operacao ser delegada (so no caminho de violacao): firewall
+  `allowSetBlock` (`setBlock`); TickRelief `skipUnloadedNeighbour` e neostates `wakeHostedWater`
+  (`notifyBlockOfNeighborChange`); hodgepodge `removeTEcache` (`setTileEntity`, `addTileEntity`: mexe em
+  `cofh_recentTiles`); saverelief `beforeSave` (`saveAllChunks`). Depois do `return` novo: EtFuturum
+  `notifyObserverOnSkippedNeighborUpdate` (`setBlockMetadataWithNotify`). Nenhuma classe da onda 1 chega nesses metodos
+  (contadores em zero); precisam de veredito antes de liberar classe que chegue.
+- **Jars (13 boots, 3 jars).** Com `fe8704f7...` (sete boots): fase vazia (os contadores, o custo, o JFR e o dump das
+  classes finais sao deste jar), `escrever` + `carregar`, `erro`, `erro_serie`, `dormir` + `stop`, SIGTERM normal e a
+  primeira rodada do SIGTERM com trabalhador preso. Com `a2961da8...` (a marca do vigia virou objeto de classe propria):
+  a primeira rodada do vigia e a recusa. Com o jar final `78caab3c...` (quatro boots): as duas paradas forcadas, repetidas
+  porque na primeira rodada a lista de regioes suspeitas nao saiu no console (o log4j ja tinha parado; agora as linhas da
+  parada vao tambem direto para a saida do processo), e, por ultimo, `escrever` + `carregar` e `dormir` + `stop` de novo
+  (o primeiro destes parte do mundo salvo pela parada do vigia: ele religa). **So no jar antigo:** fase vazia e custo,
+  `erro`, `erro_serie`, SIGTERM normal; a recusa so no intermediario. Entre os tres jars so mudam classes de
+  `hoshiestar/paralelo` (`FaseParalela*` e, no ultimo, `ParaleloJogo*`); as fontes do jogo e os patches sao os mesmos,
+  e por isso o dump das classes finais nao foi refeito. O jar `fe8704f7` nao foi guardado: que ele ja tinha a marca fixa
+  da fase vazia (commit `67a8cfc6`) vale pela ordem dos fatos (build as 22:13:20, commit as 22:14:11), nao por hash.
+- **Casos de parada do teste 3 da secao 12 do plano:** `stop`, SIGTERM com a parada ligada, recusa com
+  `parada.ligado: false`, SIGTERM com `dormir` maior que `espera_laco_segundos` e vigia do Spigot: todos rodados; em
+  todos a JVM saiu, o mundo religou no boot seguinte e a conservacao fechou. O ultimo mundo da cadeia (do segundo
+  `dormir` + `stop`) so foi contado, nao religado. Nao rodou: o terceiro caminho da regra 5 do plano
+  (`G_SERVIDOR_NO_EXIT` da `MaquinaDeParada`), que nao foi provocado no modpack; e a parte de bordas do teste 3 (passo 7).
+- **Prazo fixo do aborto:** os 10 s da secao 7 do plano ("valor a confirmar no passo 6") foram mantidos; as duas paradas
+  forcadas esperaram os 10 s e salvaram em 15 a 16 s ao todo. O plano dizia que o limite duro da parada cresceria 10 s;
+  a `MaquinaDeParada` nao foi mexida: a espera acontece dentro do salvamento da parada e conta em
+  `parada.espera_salvar_segundos`, e o comando `hoshie paralelo estado` diz isso.
+
+### 10.11 Limites conhecidos e nao verificado
+
+- **Duas threads de regiao em codigo de jogo ao mesmo tempo nunca aconteceu no modpack**: so ha uma regiao elegivel (um
+  lote por tick). A concorrencia de verdade so foi exercitada nos testes isolados.
+- **Toda operacao delegada roda dentro do monitor do gerenciador de plugins** (decisao 39f). Para operacao que nao e
+  evento isso cria uma ordem nova de travas (monitor, depois a trava que a operacao pegar); um plugin que segure essa
+  outra trava e chame `callEvent` de outra thread travaria com ela. So no caminho de violacao; o aviso do pedido, a cada
+  fatia, mostra as pilhas. Um evento assincrono disparado dentro da operacao e recusado pelo original com a mensagem "from
+  inside synchronized code" (em serie a mensagem seria "from primary server thread"; o tipo e o mesmo).
+- **Fase abortada:** a juncao ainda aplica os adiados do que rodou, com o gancho de desligamento ja salvando em outra
+  thread (a mesma corrida que existe hoje quando o gancho desiste de esperar o laco). Nenhum tile roda mais.
+- **Erro com lotes publicados e sem a fase de volta** (secao 10.4): o ramo existe e para o servidor; nao ha teste que o
+  alcance (so um erro dentro da `Barreira` o produz).
+- **Classe do jogo carregada pela primeira vez numa thread de regiao** (o transformador roda nessa thread): nao visto;
+  as classes das operacoes e dos adiados sao carregadas antes da primeira fase, na thread do servidor.
+- **ChunkAPI no estagio 1 da carga assincrona** (`DataRegistryImpl.readChunkFromNBT`): nao lido ate o fim; no modpack
+  nenhuma thread de E/S chegou a uma guarda.
+- `hoshie paralelo modo` nao troca o modo em execucao. `rebaixar` continua sem registrar o conteudo do tile.
+- O tamanho de pilha das threads de regiao e o padrao da JVM (o mesmo da thread do servidor).
+- Ganho de tempo, diferencial desligado x paralelo e conservacao com a fase rodando por horas: passos 7 e 9.

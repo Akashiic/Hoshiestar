@@ -42,8 +42,26 @@ public final class GanchosAdiados {
     private GanchosAdiados() {
     }
 
-    /** O lote aberto, so para a thread do servidor (qualquer outra thread nunca adia). */
-    private static Lote lote() {
+    /**
+     * Conta a operacao adiada, como as guardas contam, e devolve o lote em que ela deve ser anotada, ou null (roda na hora,
+     * pelo metodo original). Fora do modo paralelo: o lote aberto pela thread do servidor ({@code sombra_ordenada}); qualquer
+     * outra thread nunca adia. Passo 6, com a fase em RODANDO: a thread de regiao anota no lote DELA (nunca num campo
+     * compartilhado: revisao do passo 4, m10); a thread do servidor (atendendo um pedido) roda na hora; thread estranha
+     * espera no portao e depois roda.
+     */
+    private static Lote lote(Guardas.Op op, World w, int x, int z) {
+        if (Guardas.fase == Guardas.RODANDO) {
+            return ParaleloJogo.loteParaAdiar(op, w, x, z);
+        }
+        if (op == Guardas.Op.AVISO_CLIENTE) {
+            GanchosParalelo.avisoCliente(w, x, z);
+        } else if (op == Guardas.Op.TICK_AGENDADO) {
+            GanchosParalelo.tickAgendado(w, x, z);
+        } else if (op == Guardas.Op.EVENTO_BLOCO) {
+            GanchosParalelo.eventoDeBloco(w, x, z);
+        } else {
+            GanchosParalelo.naoDescarregar(w, x >> 4, z >> 4);
+        }
         Lote l = GanchosParalelo.loteDaVez;
         return l != null && Thread.currentThread() == Guardas.servidor ? l : null;
     }
@@ -59,8 +77,7 @@ public final class GanchosAdiados {
     // ---- World: os 11 metodos que percorrem worldAccesses (W:999 e familia)
 
     public static boolean marcarBloco(final World w, final int x, final int y, final int z) {
-        GanchosParalelo.avisoCliente(w, x, z);
-        Lote l = lote();
+        Lote l = lote(Guardas.Op.AVISO_CLIENTE, w, x, z);
         if (l == null) {
             return false;
         }
@@ -79,8 +96,7 @@ public final class GanchosAdiados {
     }
 
     public static boolean marcarFaixa(final World w, final int x1, final int y1, final int z1, final int x2, final int y2, final int z2) {
-        GanchosParalelo.avisoCliente(w, x1, z1);
-        Lote l = lote();
+        Lote l = lote(Guardas.Op.AVISO_CLIENTE, w, x1, z1);
         if (l == null) {
             return false;
         }
@@ -99,8 +115,7 @@ public final class GanchosAdiados {
     }
 
     public static boolean marcarRender(final World w, final int x, final int y, final int z) {
-        GanchosParalelo.avisoCliente(w, x, z);
-        Lote l = lote();
+        Lote l = lote(Guardas.Op.AVISO_CLIENTE, w, x, z);
         if (l == null) {
             return false;
         }
@@ -119,8 +134,7 @@ public final class GanchosAdiados {
     }
 
     public static boolean somNaEntidade(final World w, final Entity e, final String som, final float vol, final float tom) {
-        GanchosParalelo.avisoCliente(w, f(e.posX), f(e.posZ));
-        Lote l = lote();
+        Lote l = lote(Guardas.Op.AVISO_CLIENTE, w, f(e.posX), f(e.posZ));
         if (l == null) {
             return false;
         }
@@ -139,8 +153,7 @@ public final class GanchosAdiados {
     }
 
     public static boolean somPertoMenos(final World w, final EntityPlayer p, final String som, final float vol, final float tom) {
-        GanchosParalelo.avisoCliente(w, f(p.posX), f(p.posZ));
-        Lote l = lote();
+        Lote l = lote(Guardas.Op.AVISO_CLIENTE, w, f(p.posX), f(p.posZ));
         if (l == null) {
             return false;
         }
@@ -159,8 +172,7 @@ public final class GanchosAdiados {
     }
 
     public static boolean som(final World w, final double x, final double y, final double z, final String som, final float vol, final float tom) {
-        GanchosParalelo.avisoCliente(w, f(x), f(z));
-        Lote l = lote();
+        Lote l = lote(Guardas.Op.AVISO_CLIENTE, w, f(x), f(z));
         if (l == null) {
             return false;
         }
@@ -179,8 +191,7 @@ public final class GanchosAdiados {
     }
 
     public static boolean disco(final World w, final String disco, final int x, final int y, final int z) {
-        GanchosParalelo.avisoCliente(w, x, z);
-        Lote l = lote();
+        Lote l = lote(Guardas.Op.AVISO_CLIENTE, w, x, z);
         if (l == null) {
             return false;
         }
@@ -200,8 +211,7 @@ public final class GanchosAdiados {
 
     public static boolean particula(final World w, final String nome, final double x, final double y, final double z, final double vx,
             final double vy, final double vz) {
-        GanchosParalelo.avisoCliente(w, f(x), f(z));
-        Lote l = lote();
+        Lote l = lote(Guardas.Op.AVISO_CLIENTE, w, f(x), f(z));
         if (l == null) {
             return false;
         }
@@ -220,8 +230,7 @@ public final class GanchosAdiados {
     }
 
     public static boolean somGeral(final World w, final int id, final int x, final int y, final int z, final int dado) {
-        GanchosParalelo.avisoCliente(w, x, z);
-        Lote l = lote();
+        Lote l = lote(Guardas.Op.AVISO_CLIENTE, w, x, z);
         if (l == null) {
             return false;
         }
@@ -240,8 +249,7 @@ public final class GanchosAdiados {
     }
 
     public static boolean efeito(final World w, final EntityPlayer p, final int id, final int x, final int y, final int z, final int dado) {
-        GanchosParalelo.avisoCliente(w, x, z);
-        Lote l = lote();
+        Lote l = lote(Guardas.Op.AVISO_CLIENTE, w, x, z);
         if (l == null) {
             return false;
         }
@@ -260,8 +268,7 @@ public final class GanchosAdiados {
     }
 
     public static boolean quebrando(final World w, final int entidade, final int x, final int y, final int z, final int progresso) {
-        GanchosParalelo.avisoCliente(w, x, z);
-        Lote l = lote();
+        Lote l = lote(Guardas.Op.AVISO_CLIENTE, w, x, z);
         if (l == null) {
             return false;
         }
@@ -282,8 +289,7 @@ public final class GanchosAdiados {
     // ---- WorldServer: ticks agendados (WS:596, WS:643) e evento de bloco (WS:1256)
 
     public static boolean tickAgendado(final WorldServer w, final int x, final int y, final int z, final Block b, final int atraso, final int prioridade) {
-        GanchosParalelo.tickAgendado(w, x, z);
-        Lote l = lote();
+        Lote l = lote(Guardas.Op.TICK_AGENDADO, w, x, z);
         if (l == null) {
             return false;
         }
@@ -302,8 +308,7 @@ public final class GanchosAdiados {
     }
 
     public static boolean tickAgendadoB(final WorldServer w, final int x, final int y, final int z, final Block b, final int atraso, final int prioridade) {
-        GanchosParalelo.tickAgendado(w, x, z);
-        Lote l = lote();
+        Lote l = lote(Guardas.Op.TICK_AGENDADO, w, x, z);
         if (l == null) {
             return false;
         }
@@ -322,8 +327,7 @@ public final class GanchosAdiados {
     }
 
     public static boolean eventoDeBloco(final WorldServer w, final int x, final int y, final int z, final Block b, final int evento, final int dado) {
-        GanchosParalelo.eventoDeBloco(w, x, z);
-        Lote l = lote();
+        Lote l = lote(Guardas.Op.EVENTO_BLOCO, w, x, z);
         if (l == null) {
             return false;
         }
@@ -355,11 +359,11 @@ public final class GanchosAdiados {
         }
         boolean presente = r == null && cps.loadedChunkHashMap_KC != null && cps.loadedChunkHashMap_KC.rawThermos().get(x, z) != null;
         if (!presente) {
-            GanchosParalelo.cargaChunk(cps.worldObj, x, z);
-            return false;
+            // carga de verdade (ou pedido assincrono): proibida na fase. No modo paralelo, numa thread de regiao, devolve
+            // verdadeiro e o patch volta com o que chunkDaGuarda devolver (a carga delegada a thread do servidor)
+            return GanchosParalelo.cargaChunk(cps.worldObj, x, z);
         }
-        GanchosParalelo.naoDescarregar(cps.worldObj, x, z);
-        Lote l = lote();
+        Lote l = lote(Guardas.Op.NAO_DESCARREGAR, cps.worldObj, x << 4, z << 4);
         if (l == null) {
             return false;
         }
@@ -375,5 +379,22 @@ public final class GanchosAdiados {
             }
         });
         return true;
+    }
+
+    /**
+     * O que o patch do {@code loadChunk} devolve quando {@link #naoDescarregar} disse verdadeiro: o chunk presente (a saida
+     * da fila de descarga ficou anotada no lote), ou, se o chunk nao esta carregado (modo paralelo, thread de regiao), o
+     * resultado da carga feita pela thread do servidor (pedido delegado).
+     */
+    public static net.minecraft.world.chunk.Chunk chunkDaGuarda(ChunkProviderServer cps, int x, int z, Runnable r) {
+        net.minecraft.world.chunk.Chunk c = r != null || cps.loadedChunkHashMap_KC == null ? null : cps.loadedChunkHashMap_KC.rawThermos().get(x, z);
+        return c != null ? c : Delegados.loadChunk(cps, x, z, r);
+    }
+
+    /** As classes anonimas dos adiados sao carregadas aqui, na thread do servidor, antes da primeira fase paralela. */
+    static void precarregar() throws ClassNotFoundException {
+        for (int i = 1; i <= 15; i++) {
+            Class.forName(GanchosAdiados.class.getName() + "$" + i);
+        }
     }
 }

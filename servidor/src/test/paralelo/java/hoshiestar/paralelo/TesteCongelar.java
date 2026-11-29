@@ -65,7 +65,25 @@ public final class TesteCongelar {
         Injecao.devolver(iq);
         v.sim(Injecao.tirarQuebrar() != null, "pedido devolvido (sem tile no tick) volta para a fila");
         v.sim(ComandoParalelo.executar(new String[] {"injetar", "quebrar", "x", "1", "2"})[0].startsWith("uso:"), "coordenada invalida: uso");
-        v.sim(ComandoParalelo.executar(new String[] {"injetar", "erro"})[0].startsWith("uso:"), "injetar erro (passo 6): uso");
+        // passo 6: erro, erro_serie, escrever, carregar e dormir <ms>; cada pedido e tirado uma vez
+        v.sim(ComandoParalelo.executar(new String[] {"injetar", "xyz"})[0].startsWith("uso:"), "injetar desconhecido: uso");
+        String[] nomes = {"erro", "erro_serie", "escrever", "carregar"};
+        int[] codigos = {Injecao.ERRO, Injecao.ERRO_SERIE, Injecao.ESCREVER, Injecao.CARREGAR};
+        for (int i = 0; i < nomes.length; i++) {
+            v.sim(!Injecao.pendente(codigos[i]), "injetar " + nomes[i] + ": nada pendente antes do pedido");
+            String r = ComandoParalelo.executar(new String[] {"injetar", nomes[i]})[0];
+            v.sim(r.startsWith("injetar " + nomes[i] + ": anotado") && Injecao.pendente(codigos[i]), "injetar " + nomes[i] + ": anotado (" + r + ")");
+            v.igual(codigos[i] != Injecao.ERRO_SERIE, Injecao.algumNoLote(), "injetar " + nomes[i] + ": 'algum pedido dentro de lote' so para os que rodam num tile de lote");
+            v.sim(Injecao.tirar(codigos[i]) != 0L && Injecao.tirar(codigos[i]) == 0L && !Injecao.pendente(codigos[i]),
+                    "injetar " + nomes[i] + ": tirado uma vez so");
+            v.sim(ComandoParalelo.executar(new String[] {"injetar", nomes[i], "1"})[0].startsWith("uso:"), "injetar " + nomes[i] + " com argumento a mais: uso");
+        }
+        v.sim(ComandoParalelo.executar(new String[] {"injetar", "dormir"})[0].startsWith("uso:"), "injetar dormir sem os milissegundos: uso");
+        v.sim(ComandoParalelo.executar(new String[] {"injetar", "dormir", "0"})[0].startsWith("uso:"), "injetar dormir 0: uso");
+        v.sim(ComandoParalelo.executar(new String[] {"injetar", "dormir", "abc"})[0].startsWith("uso:"), "injetar dormir abc: uso");
+        v.sim(ComandoParalelo.executar(new String[] {"injetar", "dormir", "20000"})[0].contains("dorme 20000 ms"), "injetar dormir 20000: anotado com o valor");
+        v.igual(20000L, Injecao.tirar(Injecao.DORMIR), "injetar dormir: o valor tirado e o pedido");
+        v.igual(0L, Injecao.tirar(Injecao.DORMIR), "injetar dormir: tirado uma vez so");
         // antes do primeiro tick: recusa
         v.sim(Congelar.pedir(100).contains("ainda nao comecou"), "pedido antes do primeiro tick dos mundos e recusado");
         v.igual(-1L, Congelar.alvo(), "pedido recusado nao guarda alvo");

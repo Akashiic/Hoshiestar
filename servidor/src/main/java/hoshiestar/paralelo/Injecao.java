@@ -14,8 +14,10 @@ package hoshiestar.paralelo;
 /**
  * Pedidos de injecao de falha para os testes do plano (secao 10: {@code hoshie paralelo injetar ...}), so com
  * {@code -Dhoshiestar.paralelo.teste=true} ({@link Congelar#TESTE}). Passo 4: so {@code quebrar} (em serie, quebra um
- * tile ja despachado para um lote; o tile tem de ser pulado pela reconferencia e a conservacao tem de fechar). Os outros
- * ({@code escrever}, {@code carregar}, {@code erro}, {@code dormir}, {@code erro_serie}) sao do passo 6.
+ * tile ja despachado para um lote; o tile tem de ser pulado pela reconferencia e a conservacao tem de fechar). Passo 6:
+ * {@code erro} (um tile de lote lanca numa thread de regiao), {@code erro_serie} (o laco em serie lanca com lotes ja
+ * montados), {@code escrever} e {@code carregar} (um tile de lote faz uma operacao proibida: vira pedido delegado) e
+ * {@code dormir} (um tile de lote dorme: a barreira despeja as pilhas a cada fatia). Quem executa e o adaptador.
  *
  * <p>O comando (qualquer thread) so anota o pedido; a thread do servidor o tira e executa no proximo tick com lotes. Sem
  * Minecraft.
@@ -56,5 +58,63 @@ public final class Injecao {
 
     public static String ultimo() {
         return ultimo;
+    }
+
+    // ---- passo 6: erro, erro_serie, escrever, carregar, dormir (so com -Dhoshiestar.paralelo.teste=true)
+
+    /** Os pedidos do passo 6. Cada um e tirado uma vez, por quem o executa. */
+    public static final int ERRO = 0, ERRO_SERIE = 1, ESCREVER = 2, CARREGAR = 3, DORMIR = 4;
+    static final String[] NOMES = {"erro", "erro_serie", "escrever", "carregar", "dormir"};
+    private static final java.util.concurrent.atomic.AtomicLongArray PEDIDOS = new java.util.concurrent.atomic.AtomicLongArray(NOMES.length);
+
+    /** O codigo do pedido pelo nome do comando, ou -1. */
+    public static int codigo(String nome) {
+        for (int i = 0; i < NOMES.length; i++) {
+            if (NOMES[i].equalsIgnoreCase(nome)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Anota um pedido do passo 6. {@code valor}: os milissegundos de {@code dormir}; para os outros, qualquer valor
+     * positivo. Devolve a resposta do comando.
+     */
+    public static String pedir(int qual, long valor) {
+        if (!Congelar.TESTE) {
+            return "injetar so existe com -Dhoshiestar.paralelo.teste=true";
+        }
+        if (qual < 0 || qual >= NOMES.length) {
+            return "injetar: pedido desconhecido";
+        }
+        PEDIDOS.set(qual, valor <= 0L ? 1L : valor);
+        switch (qual) {
+            case ERRO:
+                return "injetar erro: anotado; o primeiro tile de lote que uma thread de regiao ticar lanca uma excecao (modo paralelo)";
+            case ERRO_SERIE:
+                return "injetar erro_serie: anotado; no proximo tick com lotes ja montados, o laco em serie lanca uma excecao antes da fase";
+            case ESCREVER:
+                return "injetar escrever: anotado; o primeiro tile de lote que uma thread de regiao ticar escreve um bloco em outra regiao";
+            case CARREGAR:
+                return "injetar carregar: anotado; o primeiro tile de lote que uma thread de regiao ticar pede a carga de um chunk fora da regiao";
+            default:
+                return "injetar dormir: anotado; o primeiro tile de lote que uma thread de regiao ticar dorme " + PEDIDOS.get(DORMIR) + " ms";
+        }
+    }
+
+    /** Tira o pedido (0 = nao havia). Qualquer thread; so um o recebe. */
+    static long tirar(int qual) {
+        return Congelar.TESTE ? PEDIDOS.getAndSet(qual, 0L) : 0L;
+    }
+
+    /** Ha pedido anotado (sem tirar)? */
+    static boolean pendente(int qual) {
+        return Congelar.TESTE && PEDIDOS.get(qual) != 0L;
+    }
+
+    /** Ha algum pedido dos que rodam dentro de um tile de lote (erro, escrever, carregar, dormir)? Um campo lido por tile. */
+    static boolean algumNoLote() {
+        return Congelar.TESTE && (PEDIDOS.get(ERRO) | PEDIDOS.get(ESCREVER) | PEDIDOS.get(CARREGAR) | PEDIDOS.get(DORMIR)) != 0L;
     }
 }
