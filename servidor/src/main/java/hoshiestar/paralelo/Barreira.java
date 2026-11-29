@@ -35,16 +35,23 @@ import java.util.concurrent.locks.ReentrantLock;
  * so e fechado uma vez (troca atomica em {@link Andamento}).</li>
  * <li><b>A barreira so passa com todos.</b> {@code rodar} so sai de RODANDO quando todo lote esta fechado; quem fecha so
  * conta depois da ultima escrita do lote, entao a juncao enxerga tudo e nenhum item esta rodando.</li>
- * <li><b>A operacao de um pedido delegado roda sozinha e na thread do servidor.</b> Ela so comeca quando, com a trava,
- * nenhum trabalhador esta em RODANDO, e um trabalhador so entra em RODANDO com a trava e com a pausa desligada. A pausa
- * fica ligada exatamente enquanto ha pedido na fila ou em atendimento. Nenhum prazo libera a operacao.</li>
+ * <li><b>A operacao de um pedido delegado roda na thread do servidor, com todos os trabalhadores parados.</b> Ela so
+ * comeca quando, com a trava, nenhum trabalhador esta em RODANDO, e um trabalhador so entra em RODANDO com a trava e com
+ * a pausa desligada. A pausa fica ligada exatamente enquanto ha pedido na fila ou em atendimento. Nenhum prazo libera a
+ * operacao. <b>A thread do servidor NAO segura o monitor declarado enquanto a operacao roda</b> (revisao do passo 6, I2):
+ * ela passa por ele antes e depois ({@link #executar}); se a operacao precisa dele (um {@code callEvent} sincrono), ela
+ * mesma o toma, como no jogo em serie. Uma operacao que nao volta deixa o monitor livre para a parada do servidor.</li>
  * <li><b>Um pedido por vez, o do lote de menor chave primeiro.</b> A escolha e feita depois de todos pararem, quando
  * ja nao pode chegar pedido novo.</li>
  * <li><b>Depois do primeiro pedido, erro, aborto ou morte, nenhum lote novo comeca</b> ({@link Fase#semNovos}).</li>
  * <li><b>Thread estranha nao passa pelo portao com a fase em RODANDO</b>, a nao ser: (a) se segura o monitor indicado e a
- * thread do servidor esta para entrar nesse mesmo monitor para atender um pedido (todos os trabalhadores estao parados, e
- * a thread do servidor fica presa no monitor ate a thread estranha solta-lo); (b) depois de {@code abortar}. Quem
- * esperava no portao quando a barreira passou e liberado, e a fase seguinte so e publicada depois de ele confirmar.</li>
+ * thread do servidor esta atendendo um pedido que declarou esse mesmo monitor (todos os trabalhadores estao parados
+ * durante o atendimento inteiro). A que ja esperava no portao e atendida ANTES de a operacao comecar (a thread do
+ * servidor passa pelo monitor antes); a que chega durante a operacao escreve junto com a thread do servidor, que e a
+ * corrida que ja existe em serie entre uma thread de plugin e o tick; e NENHUM trabalhador volta a rodar enquanto uma
+ * delas ainda segura o monitor (a thread do servidor passa pelo monitor de novo depois da operacao e so la dentro
+ * desliga a excecao); (b) depois de {@code abortar}. Quem esperava no portao quando a barreira passou e liberado, e a
+ * fase seguinte so e publicada depois de ele confirmar.</li>
  * <li><b>Ninguem e interrompido e nenhuma espera do servidor e sem aviso.</b> As esperas sao em fatias; a cada fatia
  * vencida sai um despejo de pilhas. {@code abortar} e {@code encerrar} tem prazo e devolvem quem ficou.</li>
  * <li><b>Sem trava nossa em codigo de fora.</b> {@link Trabalho#ticar}, {@link Operacao#rodar}, {@link Trabalho#descrever}
@@ -58,9 +65,10 @@ import java.util.concurrent.locks.ReentrantLock;
  * <li>{@link #estado}, {@link #fase}, {@link #servidor}, {@link #emServico}, {@link #numero}: so a thread do servidor.</li>
  * <li>{@link #sinais}: bit de pausa ligado pelo trabalhador que pede e desligado pela thread do servidor; bit de aborto
  * por quem chama {@link #abortar}.</li>
- * <li>{@link #monitorCedido}: a thread do servidor liga com a trava e desliga DENTRO do monitor cedido (e de novo com a
- * trava, no fim do atendimento). A thread estranha le segurando esse monitor: se le o valor ligado, a thread do servidor
- * ainda nao entrou no monitor.</li>
+ * <li>{@link #monitorCedido}: a thread do servidor liga com a trava, no comeco do atendimento, e desliga DENTRO do
+ * monitor cedido, depois da operacao (e de novo com a trava, no fim do atendimento). A thread estranha le segurando esse
+ * monitor: se le o valor ligado, o atendimento nao acabou e a thread do servidor ainda vai passar pelo monitor (onde
+ * espera por ela) antes de soltar os trabalhadores; se le desligado, espera a barreira.</li>
  * <li>{@link #abortada}, {@link #portaoAberto}, {@link #encerrada}: quem chama {@code abortar}/{@code encerrar}; so de
  * falso para verdadeiro.</li>
  * <li>{@code pendentes}, {@code noPortao}, {@code confirmacoesPendentes}, {@code vivos}, {@code motivoDaRecusa}, o estado
@@ -488,22 +496,43 @@ public final class Barreira {
         }
     }
 
-    /** Sem a trava; thread do servidor. O que a operacao lancar fica no pedido e volta para quem pediu. */
+    /**
+     * Sem a trava; thread do servidor. O que a operacao lancar fica no pedido e volta para quem pediu.
+     *
+     * <p>Com monitor declarado, tres passos (revisao do passo 6, I2):
+     * <ol>
+     * <li><b>passa pelo monitor</b> (entra e sai): a thread estranha que esperava no portao segurando o monitor foi
+     * liberada no comeco do atendimento; a thread do servidor fica presa aqui ate ela solta-lo. A escrita dela e atendida
+     * antes de a operacao comecar;</li>
+     * <li><b>roda a operacao FORA do monitor</b>, como o metodo original rodaria em serie. Se a operacao precisa do
+     * monitor (um evento sincrono do Bukkit), ela mesma o toma. A excecao do monitor continua ligada: quem segura o
+     * monitor e chega ao portao agora passa (se esperasse ali com o monitor na mao, a operacao que precisasse dele
+     * travaria o servidor), com todos os trabalhadores parados. Uma operacao que nao volta (carga de chunk presa, laco
+     * sem fim em codigo de mod) NAO deixa a thread do servidor dona do monitor: o {@code stopServer} vindo de outra
+     * thread consegue desligar os plugins e salvar, como em serie;</li>
+     * <li><b>passa pelo monitor de novo e desliga a excecao la dentro</b>: quem passou pelo portao durante a operacao
+     * segura o monitor ate acabar a escrita; a thread do servidor espera por ele aqui, antes de dar o pedido por pronto e
+     * de desligar a pausa. Dentro do monitor nenhuma thread estranha o segura, entao quem o tomar depois ja le a excecao
+     * desligada e espera a barreira.</li>
+     * </ol>
+     */
     private void executar(Pedido p) {
+        final Object m = p.monitor;
         try {
-            Object m = p.monitor;
             if (m != null) {
-                // quem declarou o monitor garante que a operacao o toma logo na entrada; tomar aqui (o monitor e reentrante)
-                // deixa a thread do servidor presa enquanto uma thread estranha, liberada no portao, ainda o segura
                 synchronized (m) {
-                    monitorCedido = null;
-                    p.resultado = p.op.rodar();
+                    // nada: so esperar quem segurava o monitor no portao
                 }
-            } else {
-                p.resultado = p.op.rodar();
             }
+            p.resultado = p.op.rodar();
         } catch (Throwable t) {
             p.erro = t;
+        } finally {
+            if (m != null) {
+                synchronized (m) {
+                    monitorCedido = null;
+                }
+            }
         }
     }
 
@@ -683,9 +712,10 @@ public final class Barreira {
      * <p>Chamado pela thread do servidor enquanto ela atende um pedido (pedido aninhado), ou por qualquer thread que nao
      * seja um trabalhador com lote aberto, roda a operacao ali mesmo e so conta.
      *
-     * @param monitor monitor que a operacao toma logo na entrada (o do gerenciador de plugins, para um evento sincrono),
-     *        ou null. Com ele, a operacao roda dentro de {@code synchronized (monitor)}, e uma thread estranha que
-     *        espera no {@link #portao} segurando esse monitor passa antes, com todos os trabalhadores parados.
+     * @param monitor monitor de que a operacao pode precisar (o do gerenciador de plugins: um evento sincrono o toma),
+     *        ou null. Com ele, uma thread estranha que espera no {@link #portao} segurando esse monitor passa antes de a
+     *        operacao comecar, e a que chegar durante a operacao tambem passa, com todos os trabalhadores parados ate ela
+     *        soltar o monitor. A thread do servidor NAO segura o monitor enquanto a operacao roda (ver {@link #executar}).
      * @param sujar chaves dos lotes em que a operacao escreve (ou null): cada um para no fim do item corrente e o resto
      *        dele fica para a juncao
      */
@@ -780,7 +810,7 @@ public final class Barreira {
      * quando a fase seguinte abre corre contra os trabalhadores, como hoje corre contra a thread do servidor.
      *
      * @param monitorIndicado o monitor da excecao (o do gerenciador de plugins), ou null. Se a thread o segura e a thread
-     *        do servidor esta para entrar nele para atender um pedido delegado, a thread passa (ver {@link #pedir}).
+     *        do servidor esta atendendo um pedido delegado que o declarou, a thread passa (ver {@link #pedir}).
      * @return {@link #PORTAO_DIRETO}, {@link #PORTAO_ESPEROU}, {@link #PORTAO_MONITOR} ou {@link #PORTAO_ABERTO}
      */
     public int portao(Object monitorIndicado) {
@@ -1116,6 +1146,11 @@ public final class Barreira {
 
     public Fase.Estado estado() {
         return estado;
+    }
+
+    /** O pedido delegado que a thread do servidor esta atendendo agora, ou null (qualquer thread; para o log da parada). */
+    public Pedido emServico() {
+        return emServico;
     }
 
     /** A ultima fase publicada para os trabalhadores (a que esta rodando, se o estado e RODANDO), ou null. */

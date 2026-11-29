@@ -27,6 +27,9 @@ NUCLEO = ['Trabalho', 'Operacao', 'Ambiente', 'Andamento', 'Fase', 'Pedido', 'Pr
 TESTES = ['ApoioNucleo', 'TesteNucleoCasos', 'TesteNucleoCarga', 'TesteNucleoSonda']
 SONDA = 'TesteNucleoSonda'
 
+# a passagem da thread do servidor pelo monitor declarado ANTES da operacao (Barreira.executar)
+PASSAGEM_ANTES = "            if (m != null) {\n                synchronized (m) {\n                    // nada: so esperar quem segurava o monitor no portao\n                }\n            }\n"
+
 # nome -> (arquivo, trecho original, trecho mutado, o que o defeito e)
 M = {
  'atende_sem_parar': ('Barreira', "if (!pendentes.isEmpty() && !algumEm(Trabalhador.RODANDO, -1)) {", "if (!pendentes.isEmpty()) {",
@@ -63,11 +66,18 @@ M = {
             monitorCedido = p.monitor;
             condPortao.signalAll();
         }""".replace("            if (p.monitor", "        if (p.monitor"), "", 'thread estranha com o monitor nao e atendida antes: deadlock'),
- 'monitor_sem_sincronizar': ('Barreira', """                synchronized (m) {
-                    monitorCedido = null;
-                    p.resultado = p.op.rodar();
-                }""", """                p.resultado = p.op.rodar();
-                monitorCedido = null;""", 'a operacao com monitor declarado roda sem a thread do servidor tomar o monitor antes'),
+ 'monitor_sem_sincronizar': ('Barreira', PASSAGEM_ANTES, "",
+     'a operacao com monitor declarado comeca sem a thread do servidor passar pelo monitor antes (a thread estranha liberada no portao ainda escreve)'),
+ # revisao do passo 6 (I2): a operacao roda FORA do monitor declarado, com uma passagem por ele antes e outra depois
+ 'operacao_dentro_do_monitor': ('Barreira', PASSAGEM_ANTES + "            p.resultado = p.op.rodar();\n",
+     "            if (m != null) {\n                synchronized (m) {\n                    p.resultado = p.op.rodar();\n                }\n            } else {\n                p.resultado = p.op.rodar();\n            }\n",
+     'o codigo de antes da revisao do passo 6 (I2): a thread do servidor segura o monitor declarado enquanto a operacao roda; operacao presa = stopServer preso em disablePlugins'),
+ 'cedido_zerado_antes_da_operacao': ('Barreira', PASSAGEM_ANTES,
+     "            if (m != null) {\n                synchronized (m) {\n                    monitorCedido = null;\n                }\n            }\n",
+     'a excecao do monitor e desligada antes de a operacao rodar: quem toma o monitor durante a operacao espera no portao com ele na mao, e a operacao que precisa dele trava o servidor'),
+ 'sem_passagem_final': ('Barreira', "            if (m != null) {\n                synchronized (m) {\n                    monitorCedido = null;\n                }\n            }\n",
+     "            monitorCedido = null;\n",
+     'a thread do servidor nao passa pelo monitor depois da operacao: os trabalhadores voltam a rodar com a thread estranha, que passou durante a operacao, ainda escrevendo'),
  'portao_aberto': ('Barreira', """        if (estado != Fase.Estado.RODANDO) {
             return PORTAO_DIRETO;
         }
@@ -113,7 +123,7 @@ M = {
  'encerrar_larga_na_interrupcao': ('Barreira', "                while (w.thread.isAlive()) {\n                    long resta = limite - System.nanoTime();",
      "                for (int vez = 0; vez < 1 && w.thread.isAlive(); vez++) {\n                    long resta = limite - System.nanoTime();",
      'encerrar larga o join da thread de regiao quando quem chama esta interrompido (revisao do passo 5, I1)'),
- 'monitor_cedido_nao_zera_dentro': ('Barreira', "                synchronized (m) {\n                    monitorCedido = null;\n", "                synchronized (m) {\n",
+ 'monitor_cedido_nao_zera_dentro': ('Barreira', "                synchronized (m) {\n                    monitorCedido = null;\n                }\n", "                synchronized (m) {\n                }\n",
      'a excecao do monitor continua armada depois de a thread do servidor entrar no monitor (revisao do passo 5, I2a)'),
  'retoma_no_aborto_durante_op': ('Barreira', "                    w.nsParado += System.nanoTime() - t0;\n                    if (!abortada) {\n                        w.estado = Trabalhador.RODANDO;\n                    }\n                }\n                if (abortada) {",
      "                    w.nsParado += System.nanoTime() - t0;\n                    w.estado = Trabalhador.RODANDO;\n                    if (abortada) { return a.sujo ? PARA_SUJO : SEGUE; }\n                }\n                if (abortada) {",

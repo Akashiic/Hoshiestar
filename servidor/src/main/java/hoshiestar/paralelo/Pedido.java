@@ -26,7 +26,7 @@ package hoshiestar.paralelo;
 public final class Pedido {
 
     final Operacao<?> op;
-    /** Monitor que a operacao toma logo na entrada (ou null). Ver {@link Barreira#pedir}. */
+    /** Monitor de que a operacao pode precisar (ou null): a excecao do portao vale para quem o segura. Ver {@link Barreira#pedir}. */
     final Object monitor;
     /** Chaves dos lotes que a operacao suja (ou null). */
     final long[] sujar;

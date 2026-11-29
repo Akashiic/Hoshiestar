@@ -323,6 +323,26 @@ public final class GanchosParalelo {
         }
     }
 
+    /**
+     * Comeco do reinicio pelo script ({@code org.spigotmc.RestartCommand.restart}, antes de os jogadores serem expulsos).
+     * O vigia do Spigot chama esse metodo na PROPRIA thread quando a thread do servidor nao responde, e ele expulsa os
+     * jogadores antes de pedir a saida da JVM: a expulsao chega a {@code World.removeEntity}, que e guardado, e com a fase
+     * rodando a thread do vigia ficaria no portao, sem ninguem para chamar a regra de parada (revisao do passo 6, I1).
+     * Por isso a regra de parada (plano, secao 7, regra 5) comeca AQUI quando quem pede o reinicio nao e a thread do
+     * servidor: a fase e abortada, os trabalhadores sao esperados pelo prazo fixo e o portao abre. O {@code stopServer}
+     * que vem depois (no gancho de desligamento) nao espera o prazo de novo ({@link FaseParalela#parar}). Na thread do
+     * servidor nao ha fase rodando e nada e feito aqui (o {@code stopServer} cuida). Qualquer thread; nunca lanca.
+     */
+    public static void antesDeReiniciar() {
+        try {
+            if (Thread.currentThread() != Guardas.servidor) {
+                ParaleloJogo.antesDeParar();
+            }
+        } catch (Throwable t) {
+            // o reinicio do servidor nunca e atrapalhado por erro nosso
+        }
+    }
+
     private static void fecharContexto(boolean conferir) {
         fecharContexto(conferir, true);
     }
@@ -551,12 +571,18 @@ public final class GanchosParalelo {
         if (Guardas.fase != Guardas.FECHADA && e != null) {
             return guarda(Guardas.Op.ADD_ENTIDADE, w, floor(e.posX), floor(e.posZ));
         }
+        if (Congelar.TESTE) {
+            Diagnostico.visto(Guardas.Op.ADD_ENTIDADE); // teste: tambem com a fase FECHADA, como as outras guardas (revisao do passo 6, m1)
+        }
         return false;
     }
 
     public static boolean removerEntidade(World w, Entity e) {
         if (Guardas.fase != Guardas.FECHADA && e != null) {
             return guarda(Guardas.Op.TIRAR_ENTIDADE, w, floor(e.posX), floor(e.posZ));
+        }
+        if (Congelar.TESTE) {
+            Diagnostico.visto(Guardas.Op.TIRAR_ENTIDADE); // teste: tambem com a fase FECHADA (revisao do passo 6, m1)
         }
         return false;
     }
@@ -572,6 +598,9 @@ public final class GanchosParalelo {
     public static boolean adicionarTile(World w, TileEntity te) {
         if (Guardas.fase != Guardas.FECHADA && te != null) {
             return guarda(Guardas.Op.ADD_TILE, w, te.xCoord, te.zCoord);
+        }
+        if (Congelar.TESTE) {
+            Diagnostico.visto(Guardas.Op.ADD_TILE); // teste: tambem com a fase FECHADA (revisao do passo 6, m1)
         }
         return false;
     }

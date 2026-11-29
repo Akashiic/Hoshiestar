@@ -84,6 +84,15 @@ public final class TesteCongelar {
         v.sim(ComandoParalelo.executar(new String[] {"injetar", "dormir", "20000"})[0].contains("dorme 20000 ms"), "injetar dormir 20000: anotado com o valor");
         v.igual(20000L, Injecao.tirar(Injecao.DORMIR), "injetar dormir: o valor tirado e o pedido");
         v.igual(0L, Injecao.tirar(Injecao.DORMIR), "injetar dormir: tirado uma vez so");
+        // revisao do passo 6 (I2): prender <ms> (pedido delegado cuja operacao fica presa na thread do servidor)
+        v.sim(ComandoParalelo.ajuda().contains("prender <ms>"), "com a propriedade, a ajuda cita injetar prender");
+        v.sim(ComandoParalelo.executar(new String[] {"injetar", "prender"})[0].startsWith("uso:"), "injetar prender sem os milissegundos: uso");
+        v.sim(ComandoParalelo.executar(new String[] {"injetar", "prender", "0"})[0].startsWith("uso:"), "injetar prender 0: uso");
+        String rp = ComandoParalelo.executar(new String[] {"injetar", "prender", "150000"})[0];
+        v.sim(rp.startsWith("injetar prender: anotado") && rp.contains("presa 150000 ms na thread do servidor") && Injecao.pendente(Injecao.PRENDER)
+                && Injecao.algumNoLote(), "injetar prender 150000: anotado com o valor, e roda num tile de lote (" + rp + ")");
+        v.igual(150000L, Injecao.tirar(Injecao.PRENDER), "injetar prender: o valor tirado e o pedido");
+        v.sim(Injecao.tirar(Injecao.PRENDER) == 0L && !Injecao.algumNoLote(), "injetar prender: tirado uma vez so");
         // antes do primeiro tick: recusa
         v.sim(Congelar.pedir(100).contains("ainda nao comecou"), "pedido antes do primeiro tick dos mundos e recusado");
         v.igual(-1L, Congelar.alvo(), "pedido recusado nao guarda alvo");

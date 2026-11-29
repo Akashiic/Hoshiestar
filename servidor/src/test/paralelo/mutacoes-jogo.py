@@ -13,6 +13,9 @@
 # Passo 6: os defeitos P01 a P41 sao postos na ligacao do modo paralelo (FaseParalela, Lote, Juncao, ParaleloJogo,
 # Delegados e as guardas ativas) e tem de ser pegos por TesteFaseParalela, TesteJuncao (sem Minecraft), TesteParaleloJogo
 # (classes reais) ou TesteParaleloBytecode. Um defeito pode mexer em mais de um arquivo (lista de trocas).
+# Revisao do passo 6: P42 a P51 (o reinicio pelo script e a regra de parada, o prazo unico, a parada antes da primeira fase,
+# a operacao delegada fora do monitor, o diagnostico com a fase fechada, o injetar prender). Um arquivo com "/" no nome e lido a partir de
+# src/main/java (ex.: org/spigotmc/RestartCommand.java); a pasta dele e copiada na sobreposicao, nunca escrita no build.
 #
 # Veio do roteiro do revisor do passo 4 (15 defeitos que escapavam de todos os testes isolados), dos 12 pontos que a
 # segunda revisao achou sem teste (R01 a R34, fechados no passo 6), mais os do que a
@@ -78,7 +81,7 @@ M = [
  ("P13 a vez do orcamento nao e fechada antes da barreira", "FaseParalela.java", "        jogo.fecharVezDoOrcamento();\n", ""),
  ("P14 a marca do vigia nao e posta antes da barreira", "FaseParalela.java", "        jogo.marcarVigia(limpos.isEmpty() ? MARCA_VAZIA : new NaBarreira(limpos.size()));\n", ""),
  ("P35 pedido sem posicao nao suja os outros lotes", "FaseParalela.java", "        if (n == 0) {\n            return null;\n        }", "        if (true) {\n            return null;\n        }"),
- ("P36 a parada nao espera os trabalhadores (prazo zero)", "FaseParalela.java", "List<Preso> presos = b.encerrar(prazoNs);", "List<Preso> presos = b.encerrar(0L);"),
+ ("P36 a parada nao espera os trabalhadores (prazo zero)", "FaseParalela.java", "List<Preso> presos = b.encerrar(resta);", "List<Preso> presos = b.encerrar(0L);"),
  ("P37 leitura fora do dono nunca e vista", "FaseParalela.java", "        return alvo != l.regiao;", "        return false;"),
  ("P38 erro nosso depois da barreira derruba o resultado (a violacao some)", "FaseParalela.java", "            r.invariantes = Collections.singletonList(\"a foto dos invariantes depois da barreira falhou (\" + t.getClass().getName() + \"): conta como quebrado\");\n            erroNaVolta(\"[paralelo] erro ao conferir os invariantes depois da barreira (conta como invariante quebrado)\", t);", "            throw new IllegalStateException(t);"),
  # Lote e Juncao (sem Minecraft)
@@ -104,6 +107,17 @@ M = [
  ("P39 evento sincrono sem ouvinte vira pedido (para o mundo sem precisar)", "GanchosEventos.java", "        if (!ouvinte && sincrono) {\n            Guardas.contar(Guardas.Op.EVENTO_BUKKIT, Guardas.Res.SEGUE);\n            return true; // ninguem a chamar: o fireEvent nao faria nada\n        }\n", ""),
  ("P40 injetar erro nao lanca", "ParaleloJogo.java", "            throw new IllegalStateException(\"hoshie paralelo injetar erro: excecao de proposito no tile \" + onde);", "            Injecao.ultimo = \"nada\";"),
  ("P41 erro_serie nao sai do fim do laco", "GanchosParalelo.java", "            throw ParaleloJogo.erroSerie(null, \"no fim do laco em serie, antes da fase\");", "            ParaleloJogo.erroSerie(null, \"no fim do laco em serie, antes da fase\");"),
+ # revisao do passo 6 (I1, I2, M1, m1)
+ ("P42 o reinicio pelo script expulsa os jogadores sem chamar a regra de parada antes (I1: o vigia fica no portao)", "org/spigotmc/RestartCommand.java", "                if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.antesDeReiniciar();", "                if (false) hoshiestar.paralelo.GanchosParalelo.antesDeReiniciar();"),
+ ("P43 a regra de parada do reinicio vem DEPOIS de os jogadores serem expulsos", ["org/spigotmc/RestartCommand.java"], ["                if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.antesDeReiniciar();", "                // Give the socket a chance to send the packets\n"], ["", "                if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.antesDeReiniciar();\n"]),
+ ("P44 a chamada do reinicio nao aplica a regra de parada fora da thread do servidor", "GanchosParalelo.java", "            if (Thread.currentThread() != Guardas.servidor) {\n                ParaleloJogo.antesDeParar();", "            if (false) {\n                ParaleloJogo.antesDeParar();"),
+ ("P45 a segunda chamada da regra de parada espera o prazo de novo", "FaseParalela.java", "            resta = limiteDaParadaNs - agora;", "            resta = prazoNs;"),
+ ("P46 parada antes da primeira fase nao deixa marca: a fase abre depois (M1)", "FaseParalela.java", "        if (paradaPedida) {\n            motivo = MOTIVO_PARADA; // tambem", "        if (false) {\n            motivo = MOTIVO_PARADA; // tambem"),
+ ("P47 a operacao delegada roda dentro do monitor do gerenciador de plugins (I2: operacao presa = stopServer preso)", "Barreira.java", "            p.resultado = p.op.rodar();\n        } catch (Throwable t) {\n            p.erro = t;\n        } finally {", "            if (m != null) {\n                synchronized (m) {\n                    p.resultado = p.op.rodar();\n                }\n            } else {\n                p.resultado = p.op.rodar();\n            }\n        } catch (Throwable t) {\n            p.erro = t;\n        } finally {"),
+ ("P48 a parada nao lista a operacao delegada em atendimento na thread do servidor", "FaseParalela.java", "                suspeitas.add(atendendo);", "                // nada"),
+ ("P49 as tres guardas que voltam cedo nao contam a thread de fora com a fase fechada (m1)", "GanchosParalelo.java", "            Diagnostico.visto(Guardas.Op.ADD_TILE); // teste", "            // nada"),
+ ("P50 injetar prender dorme na thread de regiao em vez de fazer o pedido delegado", "ParaleloJogo.java", "        f.delegar(Guardas.Op.CARGA_CHUNK, te.getWorldObj(), true, te.xCoord + 640, te.zCoord, new OpPresa(ms, onde));", "        new OpPresa(ms, onde).rodar();"),
+ ("P51 a segunda chamada da regra de parada, com a primeira ainda esperando, volta na hora (nao espera o resto do prazo)", "FaseParalela.java", "            resta = limiteDaParadaNs - agora;", "            resta = primeira ? limiteDaParadaNs - agora : 0L;"),
 ]
 
 
@@ -114,6 +128,24 @@ def rodar(cp, classe, arg, cwd, jopt=None, limite=120):
         return t.returncode != 0, falhas
     except subprocess.TimeoutExpired:
         return True, ["travou (%d s)" % limite]
+
+
+def copiar_pasta(ov, pacote):
+    """Na sobreposicao, troca o atalho para a pasta do pacote (ex.: org/spigotmc) por uma copia: a classe mutada e escrita
+    na copia, nunca nas classes do build. As pastas do caminho viram pastas de verdade, com atalhos para o resto."""
+    partes = pacote.split("/")
+    for i in range(len(partes)):
+        rel = "/".join(partes[:i + 1])
+        alvo = ov + "/" + rel
+        if not os.path.islink(alvo):
+            continue
+        os.unlink(alvo)
+        if i == len(partes) - 1:
+            shutil.copytree(B + "/" + rel, alvo)
+        else:
+            os.makedirs(alvo)
+            for d in os.listdir(B + "/" + rel):
+                os.symlink(B + "/" + rel + "/" + d, alvo + "/" + d)
 
 
 os.makedirs(OUT, exist_ok=True)
@@ -145,7 +177,7 @@ for nome, arqs, velhos, novos in M:
         arqs = arqs + [arqs[-1]] * (len(velhos) - len(arqs))
     textos, ruim = {}, None
     for arq, velho, novo in zip(arqs, velhos, novos):
-        src = textos.get(arq) or open(SRC + arq).read()
+        src = textos.get(arq) or open((W + "/src/main/java/" if "/" in arq else SRC) + arq).read()
         if src.count(velho) != 1:
             ruim = "%s: %d ocorrencias" % (arq, src.count(velho))
             break
@@ -161,12 +193,15 @@ for nome, arqs, velhos, novos in M:
         if d != "hoshiestar":
             os.symlink(B + "/" + d, ov + "/" + d)
     shutil.copytree(B + "/hoshiestar", ov + "/hoshiestar")
+    for arq in textos:
+        if "/" in arq:
+            copiar_pasta(ov, os.path.dirname(arq))
     ms = OUT + "/msrc"
     shutil.rmtree(ms, ignore_errors=True)
     os.makedirs(ms)
     for arq, txt in textos.items():
-        open(ms + "/" + arq, "w").write(txt)
-    c = subprocess.run([J8 + "javac", "-nowarn", "-encoding", "UTF-8", "-source", "1.8", "-target", "1.8", "-cp", B + ":" + LIB, "-d", ov] + [ms + "/" + a for a in textos], capture_output=True, text=True)
+        open(ms + "/" + os.path.basename(arq), "w").write(txt)
+    c = subprocess.run([J8 + "javac", "-nowarn", "-encoding", "UTF-8", "-source", "1.8", "-target", "1.8", "-cp", B + ":" + LIB, "-d", ov] + [ms + "/" + os.path.basename(a) for a in textos], capture_output=True, text=True)
     if c.returncode != 0:
         print(nome, "=> NAO COMPILOU:", c.stderr[-300:])
         escaparam += 1

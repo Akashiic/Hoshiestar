@@ -42,6 +42,11 @@ import static hoshiestar.paralelo.ApoioNucleo.gastar;
  * tres a thread que chama {@code abortar}/{@code encerrar} no meio da fase chega com o sinal de interrupcao ligado, e uma
  * vez em quatro a thread estranha chega ao portao com o sinal ligado.
  *
+ * <p>Revisao do passo 6 (I2): a thread do servidor nao segura mais o monitor declarado enquanto a operacao roda, entao uma
+ * escrita pela excecao do monitor pode correr junto com UMA operacao (antes isso era defeito para o oraculo). O que o
+ * oraculo exige agora nessa escrita: nenhum item em curso nem comecando enquanto a thread estranha segura o monitor, e no
+ * maximo uma operacao comecando nesse intervalo.
+ *
  * <p>O oraculo nao usa estado interno do nucleo. Cada item conta entrada e saida num contador do teste; cada operacao
  * confere "ninguem dentro de item" no comeco e no fim e "nenhum item comecou" durante; cada item confere, ao comecar: fase
  * ainda aberta, nenhuma operacao em curso, nenhuma escrita pela excecao do monitor em curso, {@code abortar} ainda nao
@@ -314,8 +319,15 @@ public final class TesteNucleoSonda {
             if (w.b.papel() != Barreira.ATENDENDO) {
                 prob("papel durante a operacao: " + w.b.papel());
             }
+            if (nivel == 0) {
+                opsIniciadas.incrementAndGet();
+            }
             if (w.escritaMonitor) {
-                prob("operacao comecou com a thread estranha ainda escrevendo pela excecao do monitor");
+                // revisao do passo 6 (I2): deixou de ser defeito. A thread do servidor nao segura mais o monitor enquanto a
+                // operacao roda; a thread estranha que toma o monitor depois de a thread do servidor ter passado por ele
+                // escreve junto com a operacao (a corrida que ja existe em serie). O que continua proibido esta do lado da
+                // thread estranha: nenhum ITEM durante a escrita, e no maximo UMA operacao comecando enquanto ela escreve
+                opsComEscritaMonitor.incrementAndGet();
             }
             long antes = w.inicios.get();
             if (w.dentro.get() != 0) {
@@ -368,6 +380,10 @@ public final class TesteNucleoSonda {
     static final AtomicLong passagens = new AtomicLong();
     static final AtomicLong passagensMonitor = new AtomicLong();
     static final AtomicLong passagensAberto = new AtomicLong();
+    /** Operacoes de pedido (nivel 0) que comecaram, no processo inteiro. */
+    static final AtomicLong opsIniciadas = new AtomicLong();
+    /** So informacao (revisao do passo 6, I2): passagens pela excecao com operacao em curso, e operacoes que comecaram com uma escrita em curso. */
+    static final AtomicLong passagensDuranteOperacao = new AtomicLong(), opsComEscritaMonitor = new AtomicLong();
     static final AtomicLong esperou = new AtomicLong();
     static final AtomicLong escritasDentroDaFase = new AtomicLong();
     static final AtomicLong escritasComItem = new AtomicLong();
@@ -397,8 +413,12 @@ public final class TesteNucleoSonda {
                                 passagensMonitor.incrementAndGet();
                                 w.escritaMonitor = true;
                                 long antes = w.inicios.get();
-                                if (w.dentro.get() != 0 || w.opsDentro.get() != 0) {
-                                    prob("excecao do monitor com item em curso (" + w.dentro.get() + ") ou operacao em curso (" + w.opsDentro.get() + ")");
+                                long opsAntes = opsIniciadas.get();
+                                if (w.dentro.get() != 0) {
+                                    prob("excecao do monitor com item em curso (" + w.dentro.get() + ")");
+                                }
+                                if (w.opsDentro.get() != 0) {
+                                    passagensDuranteOperacao.incrementAndGet(); // permitido desde a revisao do passo 6 (I2)
                                 }
                                 gastar(antes, 100 + r.nextInt(3000));
                                 // escrita que passa por outra guarda, ainda com o monitor
@@ -406,8 +426,13 @@ public final class TesteNucleoSonda {
                                 if (de != Barreira.PORTAO_MONITOR && de != Barreira.PORTAO_ABERTO) {
                                     prob("segunda guarda da mesma escrita, ainda com o monitor: portao devolveu " + de);
                                 }
-                                if (w.dentro.get() != 0 || w.opsDentro.get() != 0 || w.inicios.get() != antes) {
-                                    prob("item ou operacao durante a escrita pela excecao do monitor");
+                                if (w.dentro.get() != 0 || w.inicios.get() != antes) {
+                                    prob("item durante a escrita pela excecao do monitor (ainda com o monitor na mao)");
+                                }
+                                if (opsIniciadas.get() - opsAntes > 1L) {
+                                    // a operacao em atendimento pode comecar durante a escrita; a do pedido seguinte nao: antes dela a
+                                    // thread do servidor passa pelo monitor, que esta thread ainda segura
+                                    prob((opsIniciadas.get() - opsAntes) + " operacoes comecaram durante uma escrita pela excecao do monitor (no maximo 1)");
                                 }
                                 w.escritaMonitor = false;
                             } else {
@@ -825,7 +850,8 @@ public final class TesteNucleoSonda {
                 + mortes + " fases com morte, " + interrupcoes + " fases com interrupcao, " + comSinal + " encerrar com interrupcao pendente;" + sf);
         System.out.println("  abortar com um trabalhador preso num item (prazo de 15 ms): " + comPreso.get() + " vezes");
         System.out.println("  portao: " + passagens.get() + " passagens comuns (" + esperou.get() + " esperaram), " + passagensMonitor.get()
-                + " pela excecao do monitor, " + passagensAberto.get() + " com o portao aberto; chegadas ao portao com interrupcao pendente: "
+                + " pela excecao do monitor (" + passagensDuranteOperacao.get() + " com a operacao ja em curso; " + opsComEscritaMonitor.get()
+                + " operacoes comecaram com uma escrita dessas em curso), " + passagensAberto.get() + " com o portao aberto; chegadas ao portao com interrupcao pendente: "
                 + estranhasComSinal.get());
         System.out.println("  abortar/encerrar no meio da fase chamado por thread com interrupcao pendente: " + abortosComSinal.get());
         System.out.println("  limite do portao (aceito no plano): escritas feitas logo depois de o portao devolver que cairam com a fase RODANDO: "

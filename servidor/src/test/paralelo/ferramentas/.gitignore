@@ -1,0 +1,3 @@
+# cache do Python (as ferramentas sao importadas pelos roteiros de boot)
+__pycache__/
+*.pyc

@@ -295,6 +295,10 @@ final class ParaleloJogo {
             }
             Log.aviso("paralelo (teste): injetar dormir: o tile " + onde + " acordou");
         }
+        long preso = Injecao.tirar(Injecao.PRENDER);
+        if (preso != 0L) {
+            prender(te, onde, preso);
+        }
         if (Injecao.tirar(Injecao.ESCREVER) != 0L) {
             escrever(te, onde);
         }
@@ -339,6 +343,55 @@ final class ParaleloJogo {
         }
         Injecao.ultimo = "escrever: nenhum bloco carregado de outra regiao achado para " + onde;
         Log.aviso("paralelo (teste): injetar escrever: " + Injecao.ultimo);
+    }
+
+    /** A operacao do {@code injetar prender}: dorme na thread em que roda (a do servidor, atendendo o pedido). */
+    static final class OpPresa implements Operacao<Void> {
+        final long ms;
+        final String onde;
+
+        OpPresa(long ms, String onde) {
+            this.ms = ms;
+            this.onde = onde;
+        }
+
+        @Override
+        public Void rodar() {
+            Log.aviso("paralelo (teste): injetar prender: a operacao delegada pedida por " + onde + " roda na thread '"
+                    + Thread.currentThread().getName() + "' e fica presa " + ms + " ms");
+            final long fim = System.nanoTime() + ms * 1000000L;
+            boolean interrompida = false;
+            for (long falta = fim - System.nanoTime(); falta > 0L; falta = fim - System.nanoTime()) {
+                try {
+                    Thread.sleep(Math.max(1L, falta / 1000000L));
+                } catch (InterruptedException e) {
+                    interrompida = true; // continua presa
+                }
+            }
+            if (interrompida) {
+                Thread.currentThread().interrupt();
+            }
+            Log.aviso("paralelo (teste): injetar prender: a operacao delegada pedida por " + onde + " voltou");
+            return null;
+        }
+    }
+
+    /**
+     * Teste {@code injetar prender} (revisao do passo 6, I2): um pedido delegado, como o de uma carga de chunk 40 chunks ao
+     * lado, cuja operacao nao mexe no mundo e fica presa {@code ms} na thread do servidor (o "stall" do D-21 dentro de uma
+     * operacao delegada). Serve para a parada vinda de outra thread com a thread do servidor presa num atendimento.
+     */
+    private static void prender(TileEntity te, String onde, long ms) {
+        FaseParalela f = FaseParalela.atual;
+        if (f == null || f.loteDaThread() == null) {
+            Injecao.ultimo = "prender: sem fase ou sem lote em " + onde;
+            return;
+        }
+        Injecao.ultimo = "prender " + ms + " ms pedido por " + onde;
+        Log.aviso("paralelo (teste): injetar prender: o tile " + onde + " faz um pedido delegado cuja operacao fica presa " + ms
+                + " ms na thread do servidor");
+        f.delegar(Guardas.Op.CARGA_CHUNK, te.getWorldObj(), true, te.xCoord + 640, te.zCoord, new OpPresa(ms, onde));
+        Log.aviso("paralelo (teste): injetar prender: o pedido voltou para a thread de regiao");
     }
 
     /** Pede a carga de um chunk NAO carregado, longe da regiao, pelo metodo do jogo ({@code loadChunk}): a guarda manda delegar. */

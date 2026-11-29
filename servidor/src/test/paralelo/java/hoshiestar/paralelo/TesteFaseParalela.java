@@ -459,6 +459,10 @@ public final class TesteFaseParalela {
             caso("parada na thread do servidor (fase esquecida em MONTANDO)", 30, TesteFaseParalela::pararNoServidor);
             caso("parada vinda de outra thread, todos param", 60, TesteFaseParalela::pararDeFora);
             caso("parada vinda de outra thread, um trabalhador preso", 60, TesteFaseParalela::pararComPreso);
+            caso("parada: o prazo e um so (o vigia chama a regra, o stopServer do gancho nao espera de novo)", 60, TesteFaseParalela::pararUmPrazoSo);
+            caso("parada: o prazo e um so tambem com as duas chamadas ao mesmo tempo (o vigia ainda espera e chega o stopServer do gancho)", 60, TesteFaseParalela::pararDuasJuntas);
+            caso("parada antes da primeira fase: nenhuma fase abre depois", 30, TesteFaseParalela::pararAntesDaPrimeiraFase);
+            caso("parada com a thread do servidor presa numa operacao delegada: o monitor fica livre", 60, TesteFaseParalela::pararComOperacaoPresa);
         } catch (Throwable t) {
             v.erro("excecao no teste", t);
         }
@@ -753,8 +757,25 @@ public final class TesteFaseParalela {
 
     /** Um tile que dorme mais que a fatia: um despejo por fatia vencida, ninguem e interrompido, e o sinal sobe. */
     static void dorme() {
+        if (!COMPLETO) {
+            // revisao do passo 6 (M5): o primeiro despejo de uma JVM e lento (carrega classes, liga o ThreadMXBean) e a fatia
+            // seguinte so conta do FIM do despejo; no JDK 21 ele engoliu duas das tres fatias da dose rapida (1 despejo em vez
+            // de ~3). Uma fase de aquecimento, com um despejo, fica fora da conta.
+            novo(2, FATIA);
+            List<T> q = tiles(1, 1);
+            q.get(0).acao = new Acao() {
+                @Override
+                public void rodar(T t) throws InterruptedException {
+                    Thread.sleep(FATIA * 3L / 2L / MS);
+                }
+            };
+            tick(Collections.singletonList(lote(q)));
+            v.sim(ultimo.despejos >= 1, "dorme (aquecimento): a fatia vencida despeja (" + ultimo.despejos + ")");
+            fp.tirarSinal();
+            fim();
+        }
         novo(2, FATIA);
-        final long ms = COMPLETO ? 20000L : 360L;
+        final long ms = COMPLETO ? 20000L : 660L;
         List<T> a = tiles(1, 2), b = tiles(2, 2);
         a.get(0).acao = new Acao() {
             @Override
@@ -768,8 +789,11 @@ public final class TesteFaseParalela {
         long durou = (System.nanoTime() - t0) / MS;
         int esperados = (int) (ms * MS / FATIA);
         v.sim(durou >= ms, "dorme: a fase so termina quando o tile acorda (" + durou + " ms)");
-        v.sim(ultimo.despejos >= esperados - 1 && ultimo.despejos <= esperados + 1, "dorme: um despejo por fatia vencida (" + ultimo.despejos
-                + ", esperados ~" + esperados + ")");
+        // na dose rapida (fatia de 100 ms) o proprio despejo gasta uma parte grande da fatia numa maquina ocupada: o piso e a
+        // metade (um despejo so, ou um por fatia sem parar, continuam reprovados); na dose completa, um a menos ou a mais
+        int piso = COMPLETO ? esperados - 1 : esperados / 2;
+        v.sim(ultimo.despejos >= piso && ultimo.despejos <= esperados + 1, "dorme: um despejo por fatia vencida (" + ultimo.despejos
+                + ", esperados ~" + esperados + ", piso " + piso + ")");
         v.sim(jogo.conta("barreira: fase") == ultimo.despejos && jogo.conta("tile 1/0") >= ultimo.despejos,
                 "dorme: cada despejo vai ao log com o tile da vez do trabalhador atrasado");
         v.sim(andamentoDe(1).fecho().fim == Andamento.Fim.COMPLETO && !a.get(0).interrompidaDepois, "dorme: ninguem foi interrompido; o lote terminou COMPLETO");
@@ -1155,8 +1179,10 @@ public final class TesteFaseParalela {
         });
         tick(java.util.Arrays.asList(lote(a), lote(b)));
         estranha.join(5000);
-        v.igual("[thread estranha (fase " + Guardas.RODANDO + "), thread estranha solta o monitor, operacao (segura o monitor: true)]", ordem.toString(),
-                "monitor: a thread estranha passa com a fase rodando, solta o monitor, e so depois a operacao roda (dentro do monitor)");
+        // revisao do passo 6 (I2): a thread do servidor passa pelo monitor antes da operacao e NAO o segura enquanto ela roda
+        // (o callEvent de verdade toma o monitor sozinho: conferido no TesteParaleloJogo, com o SimplePluginManager real)
+        v.igual("[thread estranha (fase " + Guardas.RODANDO + "), thread estranha solta o monitor, operacao (segura o monitor: false)]", ordem.toString(),
+                "monitor: a thread estranha passa com a fase rodando, solta o monitor, e so depois a operacao roda (sem o monitor na mao da thread do servidor)");
         v.igual(0, ativosNaEscrita.get(), "monitor: a thread estranha escreve com todos os trabalhadores parados");
         v.igual(1L, fp.barreira().passagensPeloMonitor(), "monitor: uma passagem pela excecao do monitor");
         v.sim(fp.monitor() == jogo.monitor, "o monitor declarado e o do gerenciador de plugins do jogo");
@@ -1373,11 +1399,15 @@ public final class TesteFaseParalela {
         long durou = (System.nanoTime() - t0) / MS;
         v.sim(s.isEmpty() && durou < 2000, "parada com a fase em MONTANDO: volta logo (" + durou + " ms), sem regiao suspeita");
         v.sim(fp.barreira().encerrada() && fp.barreira().estado() == Fase.Estado.FECHADA, "parada: a fase esquecida foi descartada e a barreira encerrada");
-        boolean vivas = false;
-        for (int i = 0; i < 3; i++) {
-            vivas |= fp.barreira().thread(i).isAlive();
-        }
-        v.sim(!vivas, "parada: as threads de regiao acabaram");
+        // o prazo e um so: a primeira chamada (prazo zero) ja o gastou, entao esta nao esperou as threads; elas acabam sozinhas
+        boolean acabaram = esperar(() -> {
+            boolean vivas = false;
+            for (int i = 0; i < 3; i++) {
+                vivas |= fp.barreira().thread(i).isAlive();
+            }
+            return !vivas;
+        }, 5000L);
+        v.sim(acabaram, "parada: as threads de regiao acabaram");
         v.sim(!tick(Collections.singletonList(lote(a))) && fp.motivo() != null, "depois da parada nenhuma fase abre (" + fp.motivo() + ")");
         v.sim(String.valueOf(FaseParalela.ultimaParada).contains("sem fase rodando"), "o estado guarda o que a parada achou (" + FaseParalela.ultimaParada + ")");
         v.sim(fp.parar(SEG).isEmpty(), "parar de novo: nada a fazer");
@@ -1517,5 +1547,254 @@ public final class TesteFaseParalela {
         v.igual(0, duas, "parada com preso: nenhum tile ticou duas vezes");
         v.sim(a.get(2).ticks.get() == 0, "parada com preso: depois de solto, o trabalhador nao pega o tile seguinte (fase abortada)");
         v.igual(Guardas.FECHADA, Guardas.fase, "parada com preso: quando o tile solta, a barreira passa e a fase das guardas volta a FECHADA");
+    }
+
+    /** Outra thread consegue entrar em {@code synchronized (m)} dentro de {@code ms}? */
+    static boolean consegueOMonitor(final Object m, long ms) {
+        final CountDownLatch entrou = new CountDownLatch(1);
+        solta("quer o monitor", new Runnable() {
+            @Override
+            public void run() {
+                synchronized (m) {
+                    entrou.countDown();
+                }
+            }
+        });
+        try {
+            return entrou.await(ms, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Revisao do passo 6, I1. O vigia do Spigot chama a regra de parada antes de expulsar os jogadores (na thread dele), e o
+     * {@code stopServer} do gancho de desligamento a chama de novo logo depois. O prazo e um so: a segunda chamada nao espera
+     * outra vez o trabalhador preso, mas tira a foto de novo e repete a lista (e ela que vem logo antes do salvamento).
+     */
+    static void pararUmPrazoSo() throws Throwable {
+        novo(2, FATIA);
+        final CountDownLatch dentro = new CountDownLatch(1), soltar = new CountDownLatch(1);
+        List<T> a = tiles(4, 3), b = tiles(7, 50);
+        a.get(1).acao = new Acao() {
+            @Override
+            public void rodar(T t) {
+                dentro.countDown();
+                aguardar(soltar); // preso em "codigo de jogo"
+            }
+        };
+        final long prazo = 700L * MS;
+        final AtomicReference<List<String>> s1 = new AtomicReference<List<String>>(), s2 = new AtomicReference<List<String>>();
+        final AtomicLong d1 = new AtomicLong(), d2 = new AtomicLong();
+        final AtomicInteger portaoEntre = new AtomicInteger(-1);
+        final String[] estado1 = new String[1];
+        Thread vigia = solta("Spigot Watchdog Thread", new Runnable() {
+            @Override
+            public void run() {
+                aguardar(dentro);
+                long t0 = System.nanoTime();
+                s1.set(fp.parar(prazo)); // o reinicio pelo script: antes de expulsar os jogadores
+                d1.set((System.nanoTime() - t0) / MS);
+                estado1[0] = FaseParalela.ultimaParada;
+                portaoEntre.set(fp.guarda(Guardas.Op.TIRAR_ENTIDADE, MUNDO, true, x(4), 8, false)); // a expulsao de um jogador
+                Thread gancho = solta("gancho de desligamento", new Runnable() {
+                    @Override
+                    public void run() {
+                        long t1 = System.nanoTime();
+                        s2.set(fp.parar(prazo)); // o stopServer, logo antes de salvar
+                        d2.set((System.nanoTime() - t1) / MS);
+                    }
+                });
+                try {
+                    gancho.join(10000L);
+                } catch (InterruptedException e) {
+                    // segue
+                }
+                soltar.countDown();
+            }
+        });
+        tick(java.util.Arrays.asList(lote(a), lote(b)));
+        vigia.join(15000);
+        v.sim(s1.get() != null && s1.get().size() == 1 && s1.get().get(0).contains("regiao 4") && d1.get() >= 600 && d1.get() < 4000,
+                "um prazo so: a primeira chamada (o vigia) espera o prazo e lista a regiao do trabalhador preso (" + d1.get() + " ms; " + s1.get() + ")");
+        v.igual(FaseParalela.PASSA, portaoEntre.get(), "um prazo so: depois dela a expulsao dos jogadores, na thread do vigia, passa pela guarda (portao aberto)");
+        v.sim(s2.get() != null && d2.get() < 400, "um prazo so: a segunda chamada (o stopServer do gancho) NAO espera o prazo de novo (" + d2.get() + " ms)");
+        v.sim(s2.get() != null && s2.get().size() == 1 && s2.get().get(0).contains("regiao 4") && s2.get().get(0).contains("tile 4/1"),
+                "um prazo so: e ainda devolve a regiao suspeita, com o tile: e ela que vem logo antes do salvamento (" + s2.get() + ")");
+        v.igual(2, jogo.conta("CONSERVACAO SUSPEITA so nestas regioes"), "um prazo so: a lista vai ao log nas duas chamadas");
+        v.sim(!String.valueOf(estado1[0]).contains("ja tinha sido chamada") && String.valueOf(FaseParalela.ultimaParada).contains("ja tinha sido chamada"),
+                "um prazo so: o estado diz que a regra ja tinha sido chamada (" + FaseParalela.ultimaParada + ")");
+        v.sim(a.get(2).ticks.get() == 0, "um prazo so: depois de solto, o trabalhador nao pega o tile seguinte");
+        v.igual(Guardas.FECHADA, Guardas.fase, "um prazo so: quando o tile solta, a barreira passa");
+    }
+
+    /**
+     * Revisao do passo 6, I1: o prazo e um so tambem quando as duas chamadas correm JUNTAS. O vigia do Spigot chamou a regra
+     * e ainda espera o trabalhador preso; chega um SIGTERM e o {@code stopServer} do gancho de desligamento chama a regra em
+     * outra thread. A segunda chamada espera so o que resta do prazo da primeira: nao volta antes dele (o trabalhador ainda
+     * tem prazo para sair do tile, e quem chama vai salvar em seguida) e nao recomeca a contagem.
+     */
+    static void pararDuasJuntas() throws Throwable {
+        novo(2, FATIA);
+        final CountDownLatch dentro = new CountDownLatch(1), soltar = new CountDownLatch(1), primeiraChamou = new CountDownLatch(1);
+        List<T> a = tiles(4, 3), b = tiles(7, 50);
+        a.get(1).acao = new Acao() {
+            @Override
+            public void rodar(T t) {
+                dentro.countDown();
+                aguardar(soltar); // preso em "codigo de jogo"
+            }
+        };
+        final long prazo = 1500L * MS, atrasoMs = 700L;
+        final AtomicReference<List<String>> s1 = new AtomicReference<List<String>>(), s2 = new AtomicReference<List<String>>();
+        final AtomicLong ini1 = new AtomicLong(), fim1 = new AtomicLong(), ini2 = new AtomicLong(), fim2 = new AtomicLong();
+        final Thread vigia = solta("Spigot Watchdog Thread", new Runnable() {
+            @Override
+            public void run() {
+                aguardar(dentro);
+                ini1.set(System.nanoTime());
+                primeiraChamou.countDown();
+                s1.set(fp.parar(prazo)); // o reinicio pelo script, na thread do vigia
+                fim1.set(System.nanoTime());
+            }
+        });
+        final Thread gancho = solta("gancho de desligamento", new Runnable() {
+            @Override
+            public void run() {
+                aguardar(primeiraChamou);
+                dormir(atrasoMs); // a primeira chamada esta no meio da espera
+                ini2.set(System.nanoTime());
+                s2.set(fp.parar(prazo)); // o stopServer de um SIGTERM, logo antes de salvar
+                fim2.set(System.nanoTime());
+            }
+        });
+        solta("solta o tile preso", new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    vigia.join(15000L);
+                    gancho.join(15000L);
+                } catch (InterruptedException e) {
+                    // segue
+                }
+                soltar.countDown();
+            }
+        });
+        tick(java.util.Arrays.asList(lote(a), lote(b)));
+        vigia.join(15000);
+        gancho.join(15000);
+        long d1 = (fim1.get() - ini1.get()) / MS, d2 = (fim2.get() - ini2.get()) / MS, entre = (fim2.get() - fim1.get()) / MS;
+        long chegou = (ini2.get() - ini1.get()) / MS;
+        v.sim(s1.get() != null && s1.get().size() == 1 && s1.get().get(0).contains("regiao 4") && d1 >= 1400 && d1 < 5000,
+                "duas juntas: a primeira chamada (o vigia) espera o prazo e lista a regiao do trabalhador preso (" + d1 + " ms; " + s1.get() + ")");
+        v.sim(chegou >= 500 && chegou < 1200, "duas juntas: a segunda chamada chegou com a primeira ainda esperando (" + chegou + " ms depois, prazo de 1500)");
+        v.sim(s2.get() != null && d2 >= 300, "duas juntas: a segunda chamada (o stopServer do gancho) NAO volta antes de o prazo da primeira vencer (esperou "
+                + d2 + " ms; restavam uns " + (1500 - chegou) + ")");
+        v.sim(s2.get() != null && entre > -400 && entre < 400, "duas juntas: e NAO recomeca o prazo: as duas voltam juntas (a segunda " + entre
+                + " ms depois da primeira; com o prazo recomecado seriam uns " + chegou + ")");
+        v.sim(s2.get() != null && s2.get().size() == 1 && s2.get().get(0).contains("regiao 4") && s2.get().get(0).contains("tile 4/1"),
+                "duas juntas: a segunda tambem devolve a regiao suspeita, com o tile (" + s2.get() + ")");
+        v.igual(2, jogo.conta("CONSERVACAO SUSPEITA so nestas regioes"), "duas juntas: a lista vai ao log nas duas chamadas");
+        v.sim(a.get(2).ticks.get() == 0, "duas juntas: depois de solto, o trabalhador nao pega o tile seguinte");
+        v.igual(Guardas.FECHADA, Guardas.fase, "duas juntas: quando o tile solta, a barreira passa");
+    }
+
+    /**
+     * Revisao do passo 6, M1. A regra de parada chamada por outra thread ANTES da primeira fase (nao ha barreira para marcar
+     * como abortada): mesmo assim nenhuma fase abre depois, e nenhuma thread de regiao tica com o gancho salvando.
+     */
+    static void pararAntesDaPrimeiraFase() throws Throwable {
+        novo(2, FATIA);
+        final AtomicReference<List<String>> s = new AtomicReference<List<String>>();
+        Thread gancho = solta("gancho de desligamento", new Runnable() {
+            @Override
+            public void run() {
+                s.set(fp.parar(SEG));
+            }
+        });
+        gancho.join(5000);
+        v.sim(s.get() != null && s.get().isEmpty() && fp.barreira() == null, "parada antes da primeira fase: nada a esperar, nenhuma barreira criada");
+        List<T> a = tiles(1, 3);
+        boolean abriu = tick(Collections.singletonList(lote(a)));
+        int porRegiao = 0;
+        for (T t : a) {
+            porRegiao += t.ticouEm instanceof ThreadRegiao ? 1 : 0;
+        }
+        v.sim(!abriu && String.valueOf(fp.motivo()).contains("parada do servidor"), "parada antes da primeira fase: a fase nao abre (" + fp.motivo() + ")");
+        v.sim(porRegiao == 0 && fp.barreira() == null, "parada antes da primeira fase: nenhum tile ticado por thread de regiao, nenhuma thread criada");
+        v.igual(Guardas.FECHADA, Guardas.fase, "parada antes da primeira fase: a fase das guardas fica FECHADA");
+    }
+
+    /**
+     * Revisao do passo 6, I2. Um tile de lote faz uma escrita em outra regiao (pedido delegado que nao e evento) e a
+     * operacao NAO volta: a thread do servidor fica presa nela. A parada vinda de outra thread espera o prazo e segue; o
+     * monitor do gerenciador de plugins tem de estar livre (o stopServer comeca por desligar os plugins, sincronizado nele), e
+     * a lista de suspeitas cita a operacao em atendimento e a regiao alvo (a thread do servidor esta escrevendo la).
+     */
+    static void pararComOperacaoPresa() throws Throwable {
+        novo(2, FATIA);
+        final CountDownLatch opDentro = new CountDownLatch(1), soltar = new CountDownLatch(1);
+        final boolean[] opComMonitor = new boolean[1];
+        List<T> a = tiles(1, 3), b = tiles(2, 50);
+        for (T t : b) {
+            t.acao = girar(2000);
+        }
+        a.get(0).acao = new Acao() {
+            @Override
+            public void rodar(T t) throws Throwable {
+                Operacao<Integer> original = new Operacao<Integer>() {
+                    @Override
+                    public Integer rodar() {
+                        opComMonitor[0] = Thread.holdsLock(jogo.monitor);
+                        opDentro.countDown();
+                        aguardar(soltar); // a carga de chunk presa, o laco sem fim em codigo de mod
+                        return Integer.valueOf(1);
+                    }
+                };
+                if (fp.guarda(Guardas.Op.ESCREVER_BLOCO, MUNDO, true, x(2), 8, false) == FaseParalela.DELEGA) {
+                    pedir(Guardas.Op.ESCREVER_BLOCO, true, x(2), original);
+                }
+            }
+        };
+        final long prazo = 600L * MS;
+        final AtomicReference<List<String>> suspeitas = new AtomicReference<List<String>>();
+        final AtomicLong durou = new AtomicLong();
+        final boolean[] livre = new boolean[2];
+        final AtomicInteger portaoDepois = new AtomicInteger(-1);
+        Thread gancho = solta("gancho de desligamento", new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    aguardar(opDentro);
+                    livre[0] = consegueOMonitor(jogo.monitor, 2000L);
+                    long t0 = System.nanoTime();
+                    suspeitas.set(fp.parar(prazo));
+                    durou.set((System.nanoTime() - t0) / MS);
+                    livre[1] = consegueOMonitor(jogo.monitor, 2000L); // o disablePlugins() do stopServer
+                    portaoDepois.set(fp.guarda(Guardas.Op.SALVAR, null, false, 0, 0, false)); // e o salvamento
+                } finally {
+                    soltar.countDown(); // (no servidor ninguem solta)
+                }
+            }
+        });
+        tick(java.util.Arrays.asList(lote(a), lote(b)));
+        gancho.join(15000);
+        v.sim(!opComMonitor[0], "operacao presa: a operacao delegada roda sem o monitor do gerenciador de plugins na mao da thread do servidor");
+        v.sim(livre[0], "operacao presa: outra thread toma o monitor do gerenciador de plugins enquanto a operacao esta presa");
+        v.sim(durou.get() >= 500 && durou.get() < 4000, "operacao presa: a parada volta no prazo (" + durou.get() + " ms para um prazo de 600)");
+        v.sim(livre[1], "operacao presa: depois do prazo o stopServer consegue o monitor (desligar plugins nao espera a operacao presa)");
+        v.igual(FaseParalela.PASSA, portaoDepois.get(), "operacao presa: e o salvamento passa pela guarda");
+        List<String> s = suspeitas.get();
+        boolean quemPediu = false, operacao = false;
+        if (s != null) {
+            for (String l : s) {
+                quemPediu |= l.contains("regiao 1") && l.contains("pedindo");
+                operacao |= l.contains("operacao delegada que nao voltou") && l.contains("regiao alvo 2") && l.contains(Guardas.Op.ESCREVER_BLOCO.texto);
+            }
+        }
+        v.sim(s != null && s.size() == 2 && quemPediu, "operacao presa: a regiao de quem pediu e suspeita (" + s + ")");
+        v.sim(operacao, "operacao presa: a lista cita a operacao em atendimento na thread do servidor e a regiao alvo dela");
+        v.sim(jogo.conta("CONSERVACAO SUSPEITA so nestas regioes") == 1 && jogo.conta("regiao alvo 2") >= 1, "operacao presa: e vai ao log");
+        v.igual(Guardas.FECHADA, Guardas.fase, "operacao presa: solta a operacao, a barreira passa");
     }
 }

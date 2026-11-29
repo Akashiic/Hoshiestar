@@ -17,7 +17,9 @@ package hoshiestar.paralelo;
  * tile ja despachado para um lote; o tile tem de ser pulado pela reconferencia e a conservacao tem de fechar). Passo 6:
  * {@code erro} (um tile de lote lanca numa thread de regiao), {@code erro_serie} (o laco em serie lanca com lotes ja
  * montados), {@code escrever} e {@code carregar} (um tile de lote faz uma operacao proibida: vira pedido delegado) e
- * {@code dormir} (um tile de lote dorme: a barreira despeja as pilhas a cada fatia). Quem executa e o adaptador.
+ * {@code dormir} (um tile de lote dorme: a barreira despeja as pilhas a cada fatia). Revisao do passo 6 (I2):
+ * {@code prender} (um tile de lote faz um pedido delegado cuja operacao fica presa na thread do servidor, como uma carga
+ * de chunk que nao volta). Quem executa e o adaptador.
  *
  * <p>O comando (qualquer thread) so anota o pedido; a thread do servidor o tira e executa no proximo tick com lotes. Sem
  * Minecraft.
@@ -63,8 +65,8 @@ public final class Injecao {
     // ---- passo 6: erro, erro_serie, escrever, carregar, dormir (so com -Dhoshiestar.paralelo.teste=true)
 
     /** Os pedidos do passo 6. Cada um e tirado uma vez, por quem o executa. */
-    public static final int ERRO = 0, ERRO_SERIE = 1, ESCREVER = 2, CARREGAR = 3, DORMIR = 4;
-    static final String[] NOMES = {"erro", "erro_serie", "escrever", "carregar", "dormir"};
+    public static final int ERRO = 0, ERRO_SERIE = 1, ESCREVER = 2, CARREGAR = 3, DORMIR = 4, PRENDER = 5;
+    static final String[] NOMES = {"erro", "erro_serie", "escrever", "carregar", "dormir", "prender"};
     private static final java.util.concurrent.atomic.AtomicLongArray PEDIDOS = new java.util.concurrent.atomic.AtomicLongArray(NOMES.length);
 
     /** O codigo do pedido pelo nome do comando, ou -1. */
@@ -78,8 +80,8 @@ public final class Injecao {
     }
 
     /**
-     * Anota um pedido do passo 6. {@code valor}: os milissegundos de {@code dormir}; para os outros, qualquer valor
-     * positivo. Devolve a resposta do comando.
+     * Anota um pedido do passo 6. {@code valor}: os milissegundos de {@code dormir} e de {@code prender}; para os outros,
+     * qualquer valor positivo. Devolve a resposta do comando.
      */
     public static String pedir(int qual, long valor) {
         if (!Congelar.TESTE) {
@@ -98,6 +100,9 @@ public final class Injecao {
                 return "injetar escrever: anotado; o primeiro tile de lote que uma thread de regiao ticar escreve um bloco em outra regiao";
             case CARREGAR:
                 return "injetar carregar: anotado; o primeiro tile de lote que uma thread de regiao ticar pede a carga de um chunk fora da regiao";
+            case PRENDER:
+                return "injetar prender: anotado; o primeiro tile de lote que uma thread de regiao ticar faz um pedido delegado cuja operacao fica presa "
+                        + PEDIDOS.get(PRENDER) + " ms na thread do servidor";
             default:
                 return "injetar dormir: anotado; o primeiro tile de lote que uma thread de regiao ticar dorme " + PEDIDOS.get(DORMIR) + " ms";
         }
@@ -113,8 +118,8 @@ public final class Injecao {
         return Congelar.TESTE && PEDIDOS.get(qual) != 0L;
     }
 
-    /** Ha algum pedido dos que rodam dentro de um tile de lote (erro, escrever, carregar, dormir)? Um campo lido por tile. */
+    /** Ha algum pedido dos que rodam dentro de um tile de lote (erro, escrever, carregar, dormir, prender)? Um campo lido por tile. */
     static boolean algumNoLote() {
-        return Congelar.TESTE && (PEDIDOS.get(ERRO) | PEDIDOS.get(ESCREVER) | PEDIDOS.get(CARREGAR) | PEDIDOS.get(DORMIR)) != 0L;
+        return Congelar.TESTE && (PEDIDOS.get(ERRO) | PEDIDOS.get(ESCREVER) | PEDIDOS.get(CARREGAR) | PEDIDOS.get(DORMIR) | PEDIDOS.get(PRENDER)) != 0L;
     }
 }

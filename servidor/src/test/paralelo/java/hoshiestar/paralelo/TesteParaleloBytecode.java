@@ -58,7 +58,7 @@ public final class TesteParaleloBytecode {
         "cpw/mods/fml/common/eventhandler/EventBus.class", "net/minecraft/network/NetHandlerPlayServer.class",
         "net/minecraft/server/MinecraftServer.class", "net/minecraft/world/World.class", "net/minecraft/world/WorldServer.class",
         "net/minecraft/world/gen/ChunkProviderServer.class", "org/bukkit/plugin/SimplePluginManager.class",
-        "thermos/thermite/ThermiteRandom.class");
+        "org/spigotmc/RestartCommand.class", "thermos/thermite/ThermiteRandom.class");
 
     /**
      * O que os adaptadores do modo sombra podem chamar no jogo e nos mods: so leitura (passo 3: "sombra nao muda o
@@ -197,12 +197,57 @@ public final class TesteParaleloBytecode {
         varrer(new File(build, "cpw"), "cpw", citam);
         varrer(new File(build, "net"), "net", citam);
         varrer(new File(build, "org/bukkit"), "org/bukkit", citam);
+        varrer(new File(build, "org/spigotmc"), "org/spigotmc", citam);
         varrer(new File(build, "thermos"), "thermos", citam);
         v.igual(CITAM, citam, "so as classes esperadas citam hoshiestar/paralelo entre as classes do jogo");
         congelar(v, build);
         atrasDoInterruptor(v, build);
         sombraSoLe(v, build);
         guardasAtivas(v, build);
+        reinicio(v, build);
+    }
+
+    /**
+     * Revisao do passo 6, I1. O vigia do Spigot, com o script de reinicio existindo, chama {@code RestartCommand.restart} na
+     * propria thread, e ele expulsa os jogadores ANTES de pedir a saida da JVM; a expulsao chega a {@code World.removeEntity},
+     * guardado, e com a fase rodando ficaria no portao sem ninguem para chamar a regra de parada. Por isso a regra de parada
+     * e chamada em {@code restart(boolean)}: dentro do ramo "o script existe" (depois de {@code File.isFile}), uma vez so,
+     * atras de {@code Paralelo.LIGADO}, e ANTES da primeira expulsao ({@code kickPlayerFromServer}).
+     */
+    static void reinicio(Verifica v, File build) throws Exception {
+        ClassNode rc = ler(build, "org/spigotmc/RestartCommand");
+        int iArquivo = -1, iLigado = -1, iRegra = -1, iExpulsa = -1, vezes = 0, noutros = 0;
+        for (MethodNode m : rc.methods) {
+            List<AbstractInsnNode> l = reais(m);
+            boolean alvo = m.name.equals("restart") && m.desc.equals("(Z)V");
+            for (int k = 0; k < l.size(); k++) {
+                AbstractInsnNode i = l.get(k);
+                if (chama(i, "hoshiestar/paralelo/GanchosParalelo", "antesDeReiniciar")) {
+                    if (!alvo) {
+                        noutros++;
+                        continue;
+                    }
+                    vezes++;
+                    iRegra = k;
+                    AbstractInsnNode a = k >= 2 ? l.get(k - 2) : null;
+                    if (a != null && a.getOpcode() == Opcodes.GETSTATIC && ((org.objectweb.asm.tree.FieldInsnNode) a).name.equals("LIGADO")
+                            && l.get(k - 1).getOpcode() == Opcodes.IFEQ) {
+                        iLigado = k - 2;
+                    }
+                }
+                if (alvo && iArquivo < 0 && chama(i, "java/io/File", "isFile")) {
+                    iArquivo = k;
+                }
+                if (alvo && iExpulsa < 0 && chama(i, "net/minecraft/network/NetHandlerPlayServer", "kickPlayerFromServer")) {
+                    iExpulsa = k;
+                }
+            }
+        }
+        v.sim(vezes == 1 && noutros == 0, "RestartCommand.restart(boolean) chama a regra de parada do paralelo uma vez (" + vezes + "), e so ele (" + noutros + ")");
+        v.sim(iExpulsa >= 0 && iArquivo >= 0, "RestartCommand.restart(boolean) ainda testa o script (File.isFile) e expulsa os jogadores (kickPlayerFromServer)");
+        v.sim(iArquivo >= 0 && iLigado > iArquivo && iRegra == iLigado + 2 && iRegra < iExpulsa,
+                "a regra de parada vem dentro do ramo 'o script existe', logo depois de Paralelo.LIGADO + IFEQ, e ANTES de o primeiro jogador ser expulso (isFile "
+                        + iArquivo + " < LIGADO " + iLigado + " < regra " + iRegra + " < expulsao " + iExpulsa + ")");
     }
 
     /** O que as operacoes delegadas e o adaptador do modo paralelo (passo 6) podem chamar no jogo. Nomes MCP. */

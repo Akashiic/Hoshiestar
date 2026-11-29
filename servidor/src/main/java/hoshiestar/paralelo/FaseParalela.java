@@ -43,8 +43,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * <ol>
  * <li><b>Um ponto de chamada so para {@code Barreira.pedir} e um so para {@code Barreira.portao}</b> ({@link #delegar} e
  * {@link #esperarNoPortao}), e os dois passam sempre {@link #monitor}, nunca null (decisao 39f): com o monitor do
- * gerenciador de plugins declarado, a thread estranha que o segura no portao passa antes de a thread do servidor tentar
- * entrar nele. Sem monitor, {@link #abrir} recusa e nenhuma fase roda.</li>
+ * gerenciador de plugins declarado, a thread estranha que o segura no portao passa enquanto a thread do servidor atende um
+ * pedido, com os trabalhadores parados. A thread do servidor NAO segura esse monitor enquanto a operacao roda (revisao do
+ * passo 6, I2; ver {@code Barreira.executar}). Sem monitor, {@link #abrir} recusa e nenhuma fase roda.</li>
  * <li><b>Nenhum estado da fase e compartilhado entre threads de regiao.</b> O contexto de cada uma e o {@link Lote} que
  * ela esta ticando (lido de {@code ThreadRegiao.trabalhoDaVez()}): regiao, cache de regiao, contador de leituras e adiados
  * ficam no lote, que so essa thread escreve durante a fase.</li>
@@ -59,7 +60,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * {@link #barreira} e {@link #monitor} ({@code volatile}): a thread do servidor, uma vez (primeiro {@link #abrir}); as
  * guardas de qualquer thread leem. {@link #mundo}, {@link #mapa}, {@link #porRegiao}, {@link #amostra},
  * {@link #todasAsLeituras}: thread do servidor, fora da fase. {@link #sinal} ({@code volatile}): qualquer thread escreve
- * um texto; a thread do servidor tira. Contadores: {@link AtomicLong}.
+ * um texto; a thread do servidor tira. Contadores: {@link AtomicLong}. {@link #paradaPedida} ({@code volatile}, so de
+ * falso para verdadeiro), {@link #inicioDaParadaNs} e {@link #limiteDaParadaNs}: quem chama {@link #parar}, com
+ * {@link #travaDaParada} (que so protege esses tres campos: nada e chamado com ela na mao).
  */
 public final class FaseParalela {
 
@@ -93,6 +96,9 @@ public final class FaseParalela {
 
     /** A marca da fase vazia (um objeto so: a fase vazia roda em todo tick e nao aloca nada para a marca). */
     private static final NaBarreira MARCA_VAZIA = new NaBarreira(0);
+
+    /** {@link #motivo} quando a fase nao abre porque a regra de parada ja foi chamada. */
+    static final String MOTIVO_PARADA = "parada do servidor pedida (a regra de parada ja foi chamada; nenhuma fase abre mais)";
 
     /** Prefixo do nome das threads de E/S de chunks do Forge ({@code ChunkIOProvider.newThread}). */
     public static final String PREFIXO_ES_DE_CHUNKS = "Chunk I/O Executor Thread";
@@ -183,6 +189,13 @@ public final class FaseParalela {
     /** So a thread do servidor: os lotes foram entregues a barreira e ela ainda nao devolveu a fase. */
     private boolean publicou;
 
+    /** Protege so os tres campos abaixo; nada e chamado com ela na mao. */
+    private final Object travaDaParada = new Object();
+    /** A regra de parada ja foi chamada ({@link #parar}): nenhuma fase abre mais. So de falso para verdadeiro. */
+    private volatile boolean paradaPedida;
+    /** Quando a primeira chamada de {@link #parar} chegou e quando o prazo dela vence ({@code System.nanoTime()}). */
+    private long inicioDaParadaNs, limiteDaParadaNs;
+
     private final Invariantes.Foto antes = new Invariantes.Foto();
     private final Invariantes.Foto depois = new Invariantes.Foto();
 
@@ -238,6 +251,10 @@ public final class FaseParalela {
      * @param todas confere todas as leituras (teste)
      */
     public boolean abrir(Object mundoDaFase, Regioes mapaDoTick, int leituraAmostra, boolean todas) {
+        if (paradaPedida) {
+            motivo = MOTIVO_PARADA; // tambem quando a parada chegou antes da primeira fase (sem barreira para marcar)
+            return false;
+        }
         Object m;
         try {
             m = jogo.monitorDePlugins();
@@ -262,6 +279,13 @@ public final class FaseParalela {
             monitor = m;
             b = Barreira.criar(threads, ambiente, fatiaNs, 0L); // pilha 0 = o padrao da JVM, o mesmo da thread do servidor
             barreira = b;
+            if (paradaPedida) {
+                // a parada chegou enquanto a barreira nascia e pode nao a ter visto (os dois campos sao volatile: ou este
+                // teste ve a parada, ou a parada ve a barreira e a encerra)
+                b.encerrar(0L);
+                motivo = MOTIVO_PARADA;
+                return false;
+            }
         }
         if (!b.abrir()) {
             motivo = b.motivoDaRecusa();
@@ -581,17 +605,42 @@ public final class FaseParalela {
     // ------------------------------------------------------------------------------------------------------------
 
     /**
-     * Comeco de {@code stopServer} (MS:561), antes de os plugins serem desligados e de qualquer salvamento (plano, secao 7).
-     * Na thread do servidor (comando {@code stop}, crash): nunca ha fase rodando; a fase esquecida em MONTANDO e
-     * descartada e as threads de regiao acabam. Em outra thread, com a fase rodando (o gancho de desligamento desistiu de
-     * esperar o laco, ou o vigia do Spigot pediu a saida): levanta "fase abortada" (ninguem pega outro tile, nenhuma fase
-     * nova abre, os pedidos pendentes ainda sao atendidos), espera os trabalhadores ate {@code prazoNs} e volta; quem
-     * chamou segue e salva. Nenhuma espera daqui e sem limite.
+     * A regra de parada (plano, secao 7). Chamada no comeco de {@code stopServer} (MS:561), antes de os plugins serem
+     * desligados e de qualquer salvamento, e no comeco do reinicio pelo script quando quem o pede nao e a thread do servidor
+     * (o vigia do Spigot; revisao do passo 6, I1). Na thread do servidor (comando {@code stop}, crash): nunca ha fase
+     * rodando; a fase esquecida em MONTANDO e descartada e as threads de regiao acabam. Em outra thread, com a fase rodando
+     * (o gancho de desligamento desistiu de esperar o laco, ou o vigia do Spigot pediu a saida): levanta "fase abortada"
+     * (ninguem pega outro tile, nenhuma fase nova abre, os pedidos pendentes ainda sao atendidos), espera os trabalhadores
+     * e volta; quem chamou segue e salva. Nenhuma espera daqui e sem limite.
      *
-     * @return as descricoes dos lotes com trabalhador ainda no meio de um item (vazia = ninguem): conservacao suspeita so
-     *         nessas regioes. Trabalhador que nao acabou mas nao tinha lote aberto nao entra (aviso do passo 5, secao 8.6)
+     * <p><b>O prazo e um so para o servidor inteiro.</b> A primeira chamada marca o limite ({@code agora + prazoNs}); as
+     * seguintes, de qualquer thread (o {@code stopServer} do gancho depois do vigia, ou as duas ao mesmo tempo), so esperam
+     * o que resta dele, e mesmo com resto zero tiram a foto de novo e repetem a lista no log: e a chamada do
+     * {@code stopServer} que vem logo antes do salvamento. Depois da primeira chamada nenhuma fase abre mais, mesmo que
+     * ela tenha chegado antes da primeira fase ({@link #abrir}).
+     *
+     * @return o que e suspeito nesta chamada (vazia = nada): a descricao de cada lote com trabalhador ainda no meio de um
+     *         tile e, se a thread do servidor esta no meio de uma operacao delegada, a operacao e a regiao alvo. Trabalhador
+     *         que nao acabou mas nao tinha lote aberto nao entra (aviso do passo 5, secao 8.6)
      */
     public List<String> parar(long prazoNs) {
+        final long agora = System.nanoTime();
+        final boolean primeira;
+        final long inicio;
+        long resta;
+        synchronized (travaDaParada) {
+            primeira = !paradaPedida;
+            if (primeira) {
+                inicioDaParadaNs = agora;
+                limiteDaParadaNs = agora + Math.max(prazoNs, 0L);
+                paradaPedida = true;
+            }
+            inicio = inicioDaParadaNs;
+            resta = limiteDaParadaNs - agora;
+        }
+        if (resta < 0L) {
+            resta = 0L;
+        }
         Barreira b = barreira;
         List<String> suspeitas = new ArrayList<String>();
         if (b == null) {
@@ -599,7 +648,7 @@ public final class FaseParalela {
         }
         boolean rodando = b.estado() == Fase.Estado.RODANDO;
         Lote[] tabela = porRegiao;
-        List<Preso> presos = b.encerrar(prazoNs);
+        List<Preso> presos = b.encerrar(resta);
         int semLote = 0;
         for (Preso p : presos) {
             if (!p.temLote || !("rodando".equals(p.estado) || "pedindo".equals(p.estado))) {
@@ -618,22 +667,41 @@ public final class FaseParalela {
             suspeitas.add("regiao " + regiao + ", lote " + p.chave + ", tile " + p.item + " de " + p.tamanho + ": " + p.descricao
                     + " (thread " + p.thread + ", " + p.estado + ")");
         }
+        // a thread do servidor no meio de uma operacao delegada (o pedido de um trabalhador que nao voltou): ela esta
+        // escrevendo na regiao alvo, que pode nao ser a de quem pediu (essa ja esta na lista, como "pedindo")
+        String atendendo = null;
+        try {
+            Pedido ps = b.emServico();
+            if (ps != null && b.estado() == Fase.Estado.RODANDO) {
+                atendendo = descreverAtendimento(ps);
+                suspeitas.add(atendendo);
+            }
+        } catch (Throwable t) {
+            // so texto: nunca impede a parada
+        }
+        final long desdeOInicio = (System.nanoTime() - inicio) / 1000000000L;
         ultimaParada = (rodando ? "com a fase rodando; " : "sem fase rodando; ") + (suspeitas.isEmpty() ? "nenhuma regiao suspeita"
-                : suspeitas.size() + " regiao(oes) suspeita(s): " + suspeitas);
+                : suspeitas.size() + " regiao(oes) suspeita(s): " + suspeitas)
+                + (primeira ? "" : " (a regra de parada ja tinha sido chamada ha " + desdeOInicio + " s; o prazo nao recomecou)");
         if (rodando || !suspeitas.isEmpty()) {
             StringBuilder sb = new StringBuilder("[paralelo] parada do servidor com a fase rodando: fase abortada; ");
             if (suspeitas.isEmpty()) {
                 sb.append("todos os trabalhadores pararam entre dois tiles dentro do prazo de ").append(prazoNs / 1000000000L)
                         .append(" s. Nenhuma regiao suspeita.");
             } else {
-                sb.append(suspeitas.size()).append(" trabalhador(es) continuam no meio de um tile depois de ").append(prazoNs / 1000000000L)
+                sb.append(suspeitas.size() - (atendendo == null ? 0 : 1)).append(" trabalhador(es) continuam no meio de um tile depois de ")
+                        .append(primeira ? prazoNs / 1000000000L : desdeOInicio)
                         .append(" s. O servidor salva assim mesmo (decisao 38d). CONSERVACAO SUSPEITA so nestas regioes:");
-                for (String s : suspeitas) {
-                    sb.append("\n  ").append(s);
+                for (String su : suspeitas) {
+                    sb.append("\n  ").append(su);
                 }
             }
             if (semLote > 0) {
                 sb.append("\n  (").append(semLote).append(" thread(s) de regiao nao acabaram no prazo, mas fora de um tile: nao sao regiao suspeita)");
+            }
+            if (!primeira) {
+                sb.append("\n  (a regra de parada ja tinha sido chamada ha ").append(desdeOInicio)
+                        .append(" s, por outra chamada; o prazo de ").append(prazoNs / 1000000000L).append(" s e um so e nao recomecou)");
             }
             try {
                 jogo.log(sb.toString());
@@ -642,6 +710,23 @@ public final class FaseParalela {
             }
         }
         return suspeitas;
+    }
+
+    /** O texto, para a lista de suspeitas, do pedido delegado que a thread do servidor esta atendendo na hora da parada. */
+    private static String descreverAtendimento(Pedido ps) {
+        StringBuilder sb = new StringBuilder("thread do servidor no meio de uma operacao delegada que nao voltou");
+        Object o = ps.op;
+        if (o instanceof Delegada) {
+            Delegada<?> d = (Delegada<?>) o;
+            sb.append(": ").append(d.op.texto);
+            if (d.comPosicao) {
+                sb.append(" em x=").append(d.x).append(", z=").append(d.z);
+            }
+            sb.append(d.regiaoAlvo >= 0 ? "; regiao alvo " + d.regiaoAlvo
+                    : d.regiaoAlvo == -1 ? "; alvo fora de qualquer regiao do mapa" : "; sem posicao ou em outro mundo: pode ter escrito em qualquer regiao");
+        }
+        sb.append(" (").append(ps).append(")");
+        return sb.toString();
     }
 
     // ------------------------------------------------------------------------------------------------------------

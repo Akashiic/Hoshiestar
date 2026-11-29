@@ -55,7 +55,9 @@ import static hoshiestar.paralelo.ApoioJogo.por;
  * threads de regiao ticando os lotes, pontos adiados anotados no lote da propria thread, pedidos delegados pelos metodos
  * de verdade do jogo ({@code markTileEntityChunkModified}, {@code getTileEntity}, {@code callEvent}, {@code EventBus.post},
  * sorteio no {@code world.rand}, {@code loadChunk}), a politica {@code parar} que nunca some (revisao 2 do passo 4, n1,
- * nos dois modos), os {@code injetar} de teste e a regra de parada.
+ * nos dois modos), os {@code injetar} de teste e a regra de parada. Da revisao do passo 6: o reinicio pelo script chamado
+ * pela thread do vigia do Spigot (I1), a parada com a thread do servidor presa numa operacao delegada e o
+ * {@code SimplePluginManager.disablePlugins()} de verdade (I2), e o diagnostico das tres guardas com a fase fechada (m1).
  *
  * <p>Precisa do hoshiestar.yml da pasta de trabalho com paralelo.ligado e de {@code -Dhoshiestar.paralelo.teste=true}.
  */
@@ -315,6 +317,9 @@ public final class TesteParaleloJogo {
             pararNuncaSome(P);
             injetar();
             parada();
+            diagnosticoComAFaseFechada();
+            reinicioPeloVigia();
+            paradaComOperacaoDelegadaPresa();
         } catch (Throwable t) {
             v.erro("excecao no teste", t);
         }
@@ -586,6 +591,16 @@ public final class TesteParaleloJogo {
         v.sim(r != null && temNaCausa(r, "hoshie paralelo injetar erro"), "injetar erro: a excecao do tile volta para o jogo (ao_falhar: parar) (" + r + ")");
         v.sim(a1.ticks.get() == 0 && a2.ticks.get() == 0, "injetar erro: lancado antes do tick do tile; o resto do lote nao roda");
         v.sim(!Injecao.algumNoLote(), "injetar: os pedidos foram tirados");
+        // prender (revisao do passo 6, I2): o tile faz um pedido delegado cuja operacao fica presa na thread do servidor
+        Tile c1 = tile("o3", 1, 93), c2 = tile("o4", 1, 94);
+        Injecao.pedir(Injecao.PRENDER, 250L);
+        t0 = System.nanoTime();
+        r = tick(c1, c2);
+        ms = (System.nanoTime() - t0) / 1000000L;
+        List<Pedido> pp = pedidos();
+        v.sim(ms >= 250 && pp.size() == 1 && delegada(0).op == Guardas.Op.CARGA_CHUNK && Thread.currentThread().getName().equals(delegada(0).rodouEm),
+                "injetar prender 250: um pedido delegado cuja operacao ficou presa na thread do servidor (" + ms + " ms, " + pp.size() + " pedido(s))");
+        v.sim(r != null && c1.ticks.get() == 1 && !Injecao.algumNoLote(), "injetar prender: e violacao (ao_violar: parar), o tile tica depois do pedido e o pedido foi tirado (" + r + ")");
         // erro_serie: com lotes ja montados, o fim do laco lanca ANTES da fase; a fase fica em MONTANDO e nao segura a parada
         Tile b1 = tile("p1", 1, 92);
         abrir(true);
@@ -658,5 +673,257 @@ public final class TesteParaleloJogo {
         v.sim(!abrir(true) && String.valueOf(ParaleloJogo.motivo()).length() > 4, "depois da parada nenhuma fase abre (" + ParaleloJogo.motivo() + ")");
         Guardas.fase = Guardas.FECHADA;
         OrdenadaJogo.paralela = false;
+    }
+
+    /** "Proximo boot": uma fase paralela nova para o caso seguinte (a anterior ficou encerrada pela parada). */
+    static void faseNova() throws Exception {
+        Guardas.fase = Guardas.FECHADA;
+        OrdenadaJogo.paralela = false;
+        OrdenadaJogo.LOTES.clear();
+        FaseParalela.atual = null;
+        // o campo estatico da parada vinda de fora (linhas direto no console) e de um boot so: volta ao comeco
+        Field f = campo(ParaleloJogo.class, "paradaDeFora");
+        f.setBoolean(null, false);
+    }
+
+    static String estadoDe(Thread t) {
+        java.lang.management.ThreadInfo i = java.lang.management.ManagementFactory.getThreadMXBean().getThreadInfo(t.getId(), 10);
+        if (i == null) {
+            return "(thread acabou)";
+        }
+        StringBuilder b = new StringBuilder(i.getThreadState() + (i.getLockOwnerName() != null ? ", dono da trava: '" + i.getLockOwnerName() + "'" : ""));
+        for (StackTraceElement e : i.getStackTrace()) {
+            b.append(" <- ").append(e.getClassName().substring(e.getClassName().lastIndexOf('.') + 1)).append('.').append(e.getMethodName());
+        }
+        return b.toString();
+    }
+
+    /**
+     * 8. Revisao do passo 6, m1: o diagnostico de teste das threads de fora tambem conta as tres guardas que voltam cedo com a
+     * fase FECHADA ({@code addEntity}, {@code removeEntity}, {@code addTileEntity}): e fora da fase que a carga de chunk roda.
+     */
+    static void diagnosticoComAFaseFechada() throws Exception {
+        faseNova();
+        Guardas.servidor = Thread.currentThread();
+        Diagnostico.zerar();
+        final net.minecraft.entity.Entity e = cru(net.minecraft.entity.item.EntityItem.class);
+        final Tile t = tile("d1", 1, 120);
+        final boolean[] r = new boolean[3];
+        Thread es = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                r[0] = GanchosParalelo.adicionarEntidade(ws, e);
+                r[1] = GanchosParalelo.removerEntidade(ws, e);
+                r[2] = GanchosParalelo.adicionarTile(ws, t);
+            }
+        }, FaseParalela.PREFIXO_ES_DE_CHUNKS + "-7");
+        es.start();
+        es.join(5000);
+        String d = Diagnostico.texto();
+        v.sim(!r[0] && !r[1] && !r[2], "fase fechada: as tres guardas devolvem falso (o metodo original roda ali mesmo)");
+        v.sim(d.contains("Chunk I/O Executor Thread-# -> add_entidade: 1") && d.contains("Chunk I/O Executor Thread-# -> tirar_entidade: 1")
+                && d.contains("Chunk I/O Executor Thread-# -> add_tile: 1"),
+                "fase fechada: o diagnostico de teste conta a thread de fora nas guardas de addEntity, removeEntity e addTileEntity (" + d + ")");
+        Diagnostico.zerar();
+    }
+
+    /**
+     * 9. Revisao do passo 6, I1: o vigia do Spigot, com o script de reinicio existindo, chama {@code RestartCommand.restart()}
+     * na propria thread, e ele expulsa os jogadores ANTES de pedir a saida. A expulsao chega ao {@code World.removeEntity} de
+     * verdade (guardado). Com um trabalhador preso e a thread do servidor na barreira, a chamada do patch do
+     * {@code RestartCommand} ({@code antesDeReiniciar}) aplica a regra de parada: espera o prazo fixo, o portao abre, a
+     * expulsao passa; o {@code stopServer} do gancho, depois, nao espera o prazo de novo.
+     */
+    static void reinicioPeloVigia() throws Exception {
+        faseNova();
+        // na thread do servidor (comando /restart): nada e feito aqui; a fase seguinte abre
+        Guardas.servidor = Thread.currentThread();
+        GanchosParalelo.antesDeReiniciar();
+        boolean abriu = abrir(true);
+        v.sim(abriu, "reinicio pedido na thread do servidor: a chamada do patch nao faz nada (a fase seguinte abre; o stopServer cuida da parada)");
+        ParaleloJogo.fechar();
+        Guardas.fase = Guardas.FECHADA;
+        OrdenadaJogo.paralela = false;
+        final CountDownLatch dentro = new CountDownLatch(1), soltar = new CountDownLatch(1);
+        final Tile a1 = tile("v1", 1, 130), a2 = tile("v2", 1, 131);
+        a1.acao = new Acao() {
+            @Override
+            public void rodar(Tile t) throws InterruptedException {
+                dentro.countDown();
+                soltar.await(90, TimeUnit.SECONDS);
+            }
+        };
+        final AtomicLong msRegra = new AtomicLong(-1), msExpulsao = new AtomicLong(-1), msStop = new AtomicLong(-1);
+        final String[] depoisDaRegra = new String[1];
+        final Thread vigia = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    dentro.await(30, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                long t0 = System.nanoTime();
+                GanchosParalelo.antesDeReiniciar(); // o que o patch do RestartCommand.restart chama, antes de expulsar os jogadores
+                msRegra.set((System.nanoTime() - t0) / 1000000L);
+                depoisDaRegra[0] = FaseParalela.ultimaParada;
+                long t1 = System.nanoTime();
+                try {
+                    // a expulsao de um jogador acaba no removeEntity de verdade, com o patch (qualquer entidade serve: a guarda so olha a posicao)
+                    ws.removeEntity(cru(net.minecraft.entity.item.EntityItem.class));
+                } catch (Throwable t) {
+                    // o corpo do metodo num mundo de teste pode lancar: o que importa e quando a chamada passou da guarda
+                }
+                msExpulsao.set((System.nanoTime() - t1) / 1000000L);
+                long t2 = System.nanoTime();
+                GanchosParalelo.antesDeParar(); // depois o vigia pede a saida e o gancho de desligamento chama o stopServer
+                msStop.set((System.nanoTime() - t2) / 1000000L);
+            }
+        }, "Spigot Watchdog Thread");
+        vigia.setDaemon(true);
+        vigia.start();
+        final long prazo = FaseParalela.PRAZO_DA_PARADA_NS / 1000000L;
+        final String[] ondeParou = new String[1];
+        Thread obs = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    dentro.await(30, TimeUnit.SECONDS);
+                    vigia.join(prazo + 8000L);
+                    ondeParou[0] = vigia.isAlive() ? estadoDe(vigia) : null;
+                } catch (InterruptedException e) {
+                    // nada
+                }
+                soltar.countDown(); // (no servidor a JVM sairia; o teste solta o tile para poder seguir)
+            }
+        }, "observador do teste");
+        obs.setDaemon(true);
+        obs.start();
+        RuntimeException r = tick(a1, a2);
+        obs.join(60000);
+        vigia.join(5000);
+        v.sim(ondeParou[0] == null, "reinicio pelo vigia: a thread do vigia chega ao pedido de saida com o trabalhador ainda preso"
+                + (ondeParou[0] == null ? "" : " (PRESA em: " + ondeParou[0] + ")"));
+        v.sim(msRegra.get() >= prazo - 500 && msRegra.get() < prazo + 5000, "reinicio pelo vigia: a regra de parada comeca antes de os jogadores serem expulsos e espera o prazo fixo ("
+                + msRegra.get() + " ms; prazo " + prazo + ")");
+        v.sim(msExpulsao.get() >= 0 && msExpulsao.get() < 2000, "reinicio pelo vigia: a expulsao (World.removeEntity de verdade, na thread do vigia) passa pela guarda sem esperar ("
+                + msExpulsao.get() + " ms)");
+        v.sim(msStop.get() >= 0 && msStop.get() < 2000, "reinicio pelo vigia: o stopServer que vem depois NAO espera o prazo de novo (" + msStop.get() + " ms)");
+        String u1 = String.valueOf(depoisDaRegra[0]), u2 = String.valueOf(FaseParalela.ultimaParada);
+        v.sim(u1.contains("com a fase rodando") && u1.contains("1 regiao(oes) suspeita(s)") && u1.contains("regiao 1"),
+                "reinicio pelo vigia: a regiao do trabalhador preso e listada (" + u1 + ")");
+        v.sim(u2.contains("regiao 1") && u2.contains("ja tinha sido chamada"), "reinicio pelo vigia: e listada de novo logo antes do salvamento (" + u2 + ")");
+        v.sim(a1.ticks.get() == 1 && a2.ticks.get() == 0 && r == null, "reinicio pelo vigia: depois de solto, o trabalhador nao pega o tile seguinte (fase abortada)");
+        Guardas.fase = Guardas.FECHADA;
+        OrdenadaJogo.paralela = false;
+    }
+
+    /** Provedor de chunks cuja carga nao volta (o "stall" do D-21: geracao de chunk presa). */
+    public static class CpsPreso extends CpsP {
+        public volatile CountDownLatch dentroDaCarga, soltarACarga;
+        public volatile boolean comMonitor;
+        public volatile Thread rodouEm;
+
+        @Override
+        public Chunk loadChunk(int x, int z, Runnable r) {
+            rodouEm = Thread.currentThread();
+            comMonitor = Thread.holdsLock(spm);
+            dentroDaCarga.countDown();
+            try {
+                soltarACarga.await(90, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                // segue
+            }
+            return null;
+        }
+    }
+
+    /**
+     * 10. Revisao do passo 6, I2: um tile de lote pede a carga de um chunk ausente, a guarda delega e a thread do servidor
+     * fica presa nela. O gancho de desligamento chama o que o {@code stopServer} chama, na ordem: a regra de parada (patch)
+     * e, logo depois, {@code this.server.disablePlugins()}, que e o {@code SimplePluginManager.disablePlugins()} de verdade
+     * (sincronizado no gerenciador de plugins). Ele tem de voltar: a thread do servidor nao segura esse monitor enquanto a
+     * operacao delegada roda.
+     */
+    static void paradaComOperacaoDelegadaPresa() throws Exception {
+        faseNova();
+        final CpsPreso c = cru(CpsPreso.class);
+        por(c, "cargas", Collections.synchronizedList(new ArrayList<String>()));
+        por(c, "loadedChunkHashMap_KC", new thermos.wrapper.VanillaChunkHashMap(mapa));
+        por(c, "chunksToUnload", new org.bukkit.craftbukkit.v1_7_R4.util.LongHashSet());
+        por(c, "worldObj", ws);
+        c.dentroDaCarga = new CountDownLatch(1);
+        c.soltarACarga = new CountDownLatch(1);
+        por(ws, "chunkProvider", c);
+        por(ws, "theChunkProviderServer", c);
+        // o gerenciador de plugins de verdade, com a lista de plugins vazia (o teste o cria sem construtor)
+        por(spm, "plugins", new ArrayList<Object>());
+        por(spm, "lookupNames", new HashMap<Object, Object>());
+        final Tile a1 = tile("o1", 1, 140), a2 = tile("o2", 1, 141);
+        a1.acao = new Acao() {
+            @Override
+            public void rodar(Tile t) {
+                // as duas chamadas do patch do loadChunk
+                if (GanchosAdiados.naoDescarregar(c, 500, 0, null)) {
+                    GanchosAdiados.chunkDaGuarda(c, 500, 0, null);
+                } else {
+                    c.loadChunk(500, 0, null);
+                }
+            }
+        };
+        final long prazo = FaseParalela.PRAZO_DA_PARADA_NS / 1000000L;
+        final AtomicLong msRegra = new AtomicLong(-1), msDisable = new AtomicLong(-1);
+        final AtomicInteger salvarDepois = new AtomicInteger(-1);
+        final Thread gancho = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    c.dentroDaCarga.await(30, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                long t0 = System.nanoTime();
+                GanchosParalelo.antesDeParar(); // o patch no comeco do stopServer
+                msRegra.set((System.nanoTime() - t0) / 1000000L);
+                long t1 = System.nanoTime();
+                spm.disablePlugins(); // CraftServer.disablePlugins() chama exatamente isto
+                msDisable.set((System.nanoTime() - t1) / 1000000L);
+                salvarDepois.set(GanchosParalelo.salvarTudo() ? 1 : 0); // e depois o saveAllWorlds
+            }
+        }, "gancho de desligamento do teste");
+        gancho.setDaemon(true);
+        gancho.start();
+        final String[] ondeParou = new String[1];
+        Thread obs = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    c.dentroDaCarga.await(30, TimeUnit.SECONDS);
+                    gancho.join(prazo + 8000L);
+                    ondeParou[0] = gancho.isAlive() ? estadoDe(gancho) : null;
+                } catch (InterruptedException e) {
+                    // nada
+                }
+                c.soltarACarga.countDown(); // (num servidor de verdade ninguem solta: a carga esta presa)
+            }
+        }, "observador do teste");
+        obs.setDaemon(true);
+        obs.start();
+        tick(a1, a2);
+        obs.join(60000);
+        gancho.join(5000);
+        v.sim(c.rodouEm == servidor && !c.comMonitor, "operacao delegada presa: a carga roda na thread do servidor, SEM o monitor do gerenciador de plugins na mao");
+        v.sim(msRegra.get() >= prazo - 500 && msRegra.get() < prazo + 5000, "operacao delegada presa: a regra de parada espera o prazo fixo e volta (" + msRegra.get() + " ms)");
+        v.sim(ondeParou[0] == null && msDisable.get() >= 0 && msDisable.get() < 2000,
+                "operacao delegada presa: o disablePlugins() do stopServer (SimplePluginManager de verdade) volta sem esperar a operacao presa ("
+                        + (ondeParou[0] == null ? msDisable.get() + " ms" : "PRESO em: " + ondeParou[0]) + ")");
+        v.igual(0, salvarDepois.get(), "operacao delegada presa: e o salvamento passa pela guarda sem esperar e sem delegar");
+        String u = String.valueOf(FaseParalela.ultimaParada);
+        v.sim(u.contains("regiao 1") && u.contains("pedindo") && u.contains("operacao delegada que nao voltou") && u.contains(Guardas.Op.CARGA_CHUNK.texto),
+                "operacao delegada presa: a lista de suspeitas cita quem pediu e a operacao em atendimento na thread do servidor (" + u + ")");
+        Guardas.fase = Guardas.FECHADA;
+        OrdenadaJogo.paralela = false;
+        por(ws, "chunkProvider", cps);
+        por(ws, "theChunkProviderServer", cps);
     }
 }

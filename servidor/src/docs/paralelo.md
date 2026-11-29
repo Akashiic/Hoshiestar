@@ -91,7 +91,7 @@ Esqueleto: so informa. Console, RCON e operador de nivel 4, como o resto do `hos
 - `hoshie paralelo congelar [tick]`: **so com `-Dhoshiestar.paralelo.teste=true`** (passo 2; secao 7 abaixo). Sem a
   propriedade o subcomando nao existe (cai no uso) e a ajuda nao o cita.
 - `hoshie paralelo injetar quebrar [x y z]`: idem, so com a propriedade (passo 4; secao 9.7);
-- `hoshie paralelo injetar erro | erro_serie | escrever | carregar | dormir <ms>`: idem (passo 6; secao 10.7).
+- `hoshie paralelo injetar erro | erro_serie | escrever | carregar | dormir <ms> | prender <ms>`: idem (passo 6; secao 10.7).
 
 `hoshie status` e o resumo do boot dizem `paralelo: RECUSADO` (e nao "ligado") quando o recurso esta ligado no config e
 recusado (achado menor do passo 1, corrigido no passo 3 com `Recursos.Estado.recusado()`). Linha de estado:
@@ -202,8 +202,13 @@ de regiao. O erro de um item nao quebra a barreira (o que fazer com ele, `ao_fal
    acordou; a escrita vem depois de `portao` voltar e pode cair com a fase seguinte ja rodando (e o limite "o portao so
    segura a entrada", secao 6.4). A confirmacao tambem poe a thread do servidor para esperar o escalonamento de uma thread
    de plugin, com aviso a cada fatia.
-7. Excecao unica do portao: a thread estranha segura o monitor indicado e um pedido declarou que precisa dele. A thread
-   do servidor para todos os trabalhadores, a thread estranha passa, e a operacao so roda quando ela soltar o monitor.
+7. Excecao unica do portao: a thread estranha segura o monitor indicado e a thread do servidor esta atendendo um pedido
+   que declarou esse monitor. Os trabalhadores estao todos parados, a thread estranha passa. A que ja esperava no portao
+   passa antes de a operacao comecar (a thread do servidor passa pelo monitor antes); a que chega durante a operacao
+   escreve junto com a thread do servidor (a corrida que ja existe em serie entre uma thread de plugin e o tick); e nenhum
+   trabalhador volta a rodar enquanto uma delas ainda segura o monitor (a thread do servidor passa pelo monitor de novo
+   depois da operacao). **A thread do servidor nao segura o monitor enquanto a operacao roda** (revisao do passo 6, I2):
+   uma operacao que nao volta deixa o monitor livre para a parada do servidor.
 8. `abortar(prazo)`: ninguem pega outro item, os pedidos pendentes ainda sao atendidos, a chamada espera os trabalhadores
    sairem do item em que estao (volta assim que o ultimo sai, ou no prazo, dizendo quem ficou no meio de um item), e **so
    depois dessa espera** o portao abre. `encerrar(prazo)`: o mesmo, e as threads acabam. Nenhuma das duas esperas e
@@ -215,13 +220,20 @@ de regiao. O erro de um item nao quebra a barreira (o que fazer com ele, `ao_fal
 - **O portao so segura a entrada.** Uma escrita de thread estranha que passou fora da fase e ainda esta em curso quando a
   fase seguinte abre corre contra os trabalhadores (hoje ela corre contra a thread do servidor). O plano aceitou assim
   (secao 3: "espera a barreira e segue").
-- **A excecao do monitor depende de quem declara.** O pedido tem de dizer qual monitor a operacao toma; o nucleo roda a
-  operacao dentro de `synchronized (monitor)`. Operacao que toma um monitor nao declarado (mesmo no meio dela: um
-  `setBlock` delegado que dispara um evento sincrono do Bukkit), ou outra trava qualquer que uma thread parada no portao
-  segura, trava: a thread do servidor fica na operacao e a barreira nao passa (so `abortar` destrava). O aviso de quem
-  pediu, a cada fatia, mostra a pilha da thread do servidor. **Regra para o passo 6: toda guarda declara o monitor do
-  gerenciador de plugins (`SimplePluginManager`) em todo `pedir` e em todo `portao`, e nao so a guarda do `callEvent`.**
-  Declarar sempre e seguro (o monitor e reentrante); declarar so "quando a operacao o toma na entrada" nao e.
+- **A excecao do monitor depende de quem declara.** O pedido tem de dizer de qual monitor a operacao pode precisar.
+  Operacao que toma um monitor nao declarado (mesmo no meio dela), ou outra trava qualquer que uma thread parada no
+  portao segura, trava: a thread do servidor fica na operacao e a barreira nao passa (so `abortar` destrava). O aviso de
+  quem pediu, a cada fatia, mostra a pilha da thread do servidor. **Regra para o passo 6: toda guarda declara o monitor do
+  gerenciador de plugins (`SimplePluginManager`) em todo `pedir` e em todo `portao`, e nao so a guarda do `callEvent`**
+  (um `setBlock` delegado pode disparar um evento sincrono do Bukkit no meio dele).
+- **Como a operacao roda com o monitor declarado (mudou na revisao do passo 6, I2).** Antes o nucleo rodava a operacao
+  dentro de `synchronized (monitor)`; uma operacao presa deixava a thread do servidor dona do monitor do gerenciador de
+  plugins e o `stopServer` vindo de outra thread travava em `disablePlugins()`, sem salvar nada. Agora
+  (`Barreira.executar`): (1) a thread do servidor **passa** pelo monitor (entra e sai), esperando a thread estranha que
+  foi liberada no portao; (2) roda a operacao **fora** dele, com a excecao ligada (quem tomar o monitor e chegar ao portao
+  passa, em vez de esperar com ele na mao); (3) passa pelo monitor de novo e desliga a excecao la dentro, antes de os
+  trabalhadores voltarem. O que se perdeu: uma thread de plugin que toma o monitor **durante** a operacao escreve junto
+  com a thread do servidor (antes ela so entrava no monitor depois da operacao). E a mesma corrida que existe em serie.
 - **O trabalhador nao pode segurar monitor ao pedir** (as guardas ficam na entrada dos metodos). Se segurar um que a
   operacao precisa, trava do mesmo jeito.
 - Thread de regiao morta nao e recriada: a fase em curso termina como falha e nenhuma outra abre.
@@ -734,8 +746,9 @@ depois do teste `fase == RODANDO`).
 - **Monitor (decisao 39f):** `Barreira.pedir` e `Barreira.portao` tem um ponto de chamada cada (`FaseParalela.delegar` e
   `FaseParalela.esperarNoPortao`), e os dois passam sempre o monitor do gerenciador de plugins: o objeto que
   `Bukkit.getPluginManager()` devolve, que tem de ser um `SimplePluginManager` (e o `this` do `synchronized` do
-  `callEvent`). Sem ele, ou se ele for trocado depois da primeira fase, a fase nao abre. Consequencia: **toda operacao
-  delegada roda dentro desse monitor** (o nucleo a roda em `synchronized (monitor)`).
+  `callEvent`). Sem ele, ou se ele for trocado depois da primeira fase, a fase nao abre. **A thread do servidor nao segura
+  esse monitor enquanto a operacao delegada roda** (revisao do passo 6, I2; secao 6.4): passa por ele antes e depois. So o
+  `callEvent` delegado fica dentro dele, porque o proprio `callEvent` o toma, como em serie.
 - **Contexto por thread (revisao do passo 4, m10):** o contexto de uma thread de regiao e o `Lote` que ela esta ticando
   (`ThreadRegiao.trabalhoDaVez()`): regiao, cache "secao -> regiao", contador de leituras e adiados ficam no lote. Os
   campos de um valor so (`GanchosParalelo.loteDaVez`, `Guardas.regiaoAberta`/`loteAberto`, `Registro.tileDaVez`, as fotos
@@ -763,7 +776,9 @@ depois do teste `fase == RODANDO`).
 ### 10.5 Parada com a fase aberta (secao 7 do plano)
 
 Patch no comeco de `MinecraftServer.stopServer` (MS:561), antes de os plugins serem desligados e de qualquer salvamento:
-`GanchosParalelo.antesDeParar()` -> `FaseParalela.parar(10 s)`.
+`GanchosParalelo.antesDeParar()` -> `FaseParalela.parar(10 s)`. E um segundo ponto, da revisao do passo 6 (I1): em
+`org.spigotmc.RestartCommand.restart`, no ramo "o script de reinicio existe", antes de os jogadores serem expulsos:
+`GanchosParalelo.antesDeReiniciar()`, que chama a mesma regra quando a thread nao e a do servidor.
 
 | Quem chama `stopServer` | O que acontece |
 |---|---|
@@ -773,7 +788,29 @@ Patch no comeco de `MinecraftServer.stopServer` (MS:561), antes de os plugins se
 
 Thread de regiao que nao acabou no prazo mas nao estava no meio de um tile (sem lote aberto, ou parada entre dois tiles)
 **nao** e regiao suspeita (aviso do passo 5). Os 10 s contam dentro de `parada.espera_salvar_segundos` (quem chama ja e o
-dono do salvamento); a `MaquinaDeParada` nao foi alterada. O `estado` mostra o prazo e o que a ultima parada achou.
+dono do salvamento); a `MaquinaDeParada` nao foi alterada. **Com `parada.espera_salvar_segundos` pequeno (perto de 10)
+a espera do aborto pode comer o tempo do salvamento**, que a parada corta no fim do prazo; o padrao (600) tem folga. O
+`estado` mostra o prazo e o que a ultima parada achou.
+
+**Por que o reinicio pelo script tambem chama a regra (I1).** O vigia do Spigot ("Spigot Watchdog Thread") so olha a
+thread do servidor, que na fase esta parada na barreira. Com `restart-on-crash` ligado e o arquivo de `restart-script`
+existindo, ele chama `RestartCommand.restart()` na propria thread, e esse metodo **expulsa os jogadores antes de pedir a
+saida da JVM**. A expulsao acaba em `World.removeEntity`, que e guardado: thread de fora, fase rodando, portao. Sem a
+chamada nova, o vigia ficava no portao ate o tile preso acordar (medido pelo revisor: 122 s com `dormir 150000`), e com um
+tile que nao acorda a JVM nao saia. Sem script o vigia so pede a saida, e o `stopServer` do gancho ja aplicava a regra.
+
+**O prazo de 10 s e um so.** A primeira chamada da regra marca o limite; as seguintes (o `stopServer` do gancho depois do
+vigia, ou as duas ao mesmo tempo) so esperam o que resta dele, mas tiram a foto de novo e repetem a lista de suspeitas no
+log e no console: e a chamada do `stopServer` que vem logo antes do salvamento. Depois da primeira chamada nenhuma fase
+abre mais, mesmo que ela chegue antes da primeira fase do boot (menor M1 da revisao).
+
+**Thread do servidor presa numa operacao delegada (I2).** A regra espera os 10 s (quem pediu esta "pedindo", no meio do
+tile) e segue; o monitor do gerenciador de plugins esta livre, entao `disablePlugins()` e o salvamento andam, como em
+serie. A lista de suspeitas ganha uma linha a mais: "thread do servidor no meio de uma operacao delegada que nao voltou",
+com a operacao, a posicao e a **regiao alvo** (e la que ela esta escrevendo; a de quem pediu ja esta na lista). Se o que
+esta preso e o `callEvent` delegado (um ouvinte de plugin que nao volta), a thread do servidor segura o monitor e o
+`stopServer` espera em `disablePlugins()`: e o que ja acontece em serie quando a thread principal trava dentro de um
+ouvinte.
 
 ### 10.6 Thread de E/S de chunks e outras threads do servidor (decisao 41d)
 
@@ -795,6 +832,7 @@ O resultado medido no modpack esta na secao 10.10.
 | `injetar escrever` | um tile de lote chama `setBlockMetadataWithNotify` num bloco carregado de outra regiao (o spawn), com o metadado que ja esta la: o mundo nao muda |
 | `injetar carregar` | um tile de lote chama `loadChunk` de um chunk nao carregado, 40 chunks ao lado |
 | `injetar dormir <ms>` | um tile de lote dorme na thread de regiao |
+| `injetar prender <ms>` | (revisao do passo 6, I2) um tile de lote faz um pedido delegado (contado como carga de chunk, 40 chunks ao lado) cuja operacao nao mexe no mundo e fica presa `<ms>` na thread do servidor |
 | `injetar quebrar [x y z]` | secao 9.7 |
 
 ### 10.8 Comando e painel
@@ -846,6 +884,23 @@ monitor declarado.
   da thread do servidor; o relogio da fase e so `System.nanoTime()`).
 - `TesteCongelar`, `TesteRecusas`, `TesteParaleloConfig`: os `injetar` novos; `paralelo` aceito com a parada e o H01,
   recusado sem um deles.
+- **Da revisao do passo 6** (cada caso falha no codigo de antes): `TesteNucleoCasos`: operacao presa nao segura o monitor
+  declarado (outra thread o toma; `encerrar` volta no prazo; o monitor continua livre depois); operacao que toma o monitor
+  por dentro com thread estranha chegando ao portao durante ela (sem deadlock); quem passou pelo portao durante a operacao
+  segura os trabalhadores ate soltar o monitor. `TesteFaseParalela`: o prazo da parada e um so (a segunda chamada nao
+  espera e repete a lista; e, com as duas chamadas ao mesmo tempo, a segunda espera so o resto do prazo da primeira: nem
+  volta antes, nem recomeca a contagem); parada antes da primeira fase (nenhuma fase abre); parada com a thread do servidor presa numa
+  operacao delegada (monitor livre, a lista cita a operacao e a regiao alvo). `TesteParaleloJogo`: a chamada do
+  `RestartCommand` numa thread "Spigot Watchdog Thread" com um trabalhador preso (espera os 10 s; o `World.removeEntity` de
+  verdade passa; o `stopServer` seguinte nao espera de novo); carga de chunk delegada presa e o
+  `SimplePluginManager.disablePlugins()` de verdade (volta); o diagnostico das tres guardas com a fase fechada.
+  `TesteParaleloBytecode`: em `RestartCommand.restart(boolean)` a regra de parada vem depois de `File.isFile`, atras de
+  `Paralelo.LIGADO`, uma vez, e antes do primeiro `kickPlayerFromServer`. Mutacoes novas: quatro em `mutacoes-nucleo.py`
+  (a operacao dentro do monitor, que e o codigo de antes; sem a passagem antes; excecao desligada antes da operacao; sem a
+  passagem final) e P42 a P51 em `mutacoes-jogo.py`.
+- O caso "lote que dorme" do `TesteFaseParalela` falhava as vezes na dose rapida no JDK 21 (menor M5 da revisao: o
+  primeiro despejo da JVM e lento e engolia duas das tres fatias). Agora ha uma fase de aquecimento, o tile dorme 660 ms e
+  o piso da dose rapida e a metade dos despejos esperados.
 - **Prova dos testes:** `src/test/paralelo/mutacoes-jogo.py` poe um defeito por vez nos adaptadores e na ligacao e roda
   os testes do mais rapido ao mais lento: 22 do passo 4, os 12 do revisor (n2) e 37 do passo 6 (monitor nulo no pedido e
   no portao, fase que abre sem monitor, cache de regiao compartilhado, pedido que nao suja, lote sujo publicado, preso
@@ -918,15 +973,41 @@ tiles por tick**. Config da copia: `orcamento` em `medir`, `parada.ligado: true`
   a `MaquinaDeParada` nao foi mexida: a espera acontece dentro do salvamento da parada e conta em
   `parada.espera_salvar_segundos`, e o comando `hoshie paralelo estado` diz isso.
 
+**Correcao da revisao do passo 6 (2026-11-29, carga sintetica: indicacao).** Copia nova de `prepare-test-env.sh`
+(`degrauB/p6c/boot/copia`), 127.0.0.1, offline, mesma config e mesmos tres bots; jar da correcao `b300ec39...`; cada boot
+parte do mundo salvo pelo anterior (o primeiro, do ultimo mundo da cadeia de cima, que assim tambem foi religado).
+
+| Boot | O que | Resultado |
+|---|---|---|
+| `injetar escrever` + `carregar` | as duas operacoes delegadas, agora fora do monitor do gerenciador de plugins | 2 violacoes no log, as duas "rodou na thread 'Server thread' (isPrimaryThread() = true)"; crash-report da politica; parada limpa em 3,5 s |
+| vigia do Spigot **com o script de reinicio existindo** (prazo de 20 s na copia, `dormir 150000`) | o caso do achado I1: antes, a thread do vigia ficava 122 s no portao (ate o tile acordar) | "Attempting to restart"; 10 s depois a regra de parada lista a regiao 2 (o tile da mesa, "rodando"); os tres jogadores sao expulsos no mesmo segundo, pela thread do vigia, com o portao aberto; o gancho reconhece o vigia, a segunda chamada da regra nao espera ("ja tinha sido chamada ha 10 s") e repete a lista; salvamento em 5,5 s; a JVM saiu com o tile ainda dormindo (viva aos 13 s, fora aos 41 s depois do vigia; pelo console, cerca de 17 s) |
+| SIGTERM com a thread do servidor presa numa operacao delegada (`espera_laco_segundos: 5`, `injetar prender 150000`) | o caso do achado I2: antes, o `stopServer` travava em `disablePlugins()` (so nos testes isolados; nao havia como provocar no modpack) | o gancho desiste do laco em 5 s; a regra espera os 10 s e lista a regiao 2 ("pedindo") e "thread do servidor no meio de uma operacao delegada que nao voltou: carga de chunk ... em x=4650, z=4008"; o `disablePlugins()` volta (o console nao mostra as linhas dos plugins, porque o log4j ja tinha parado; o que se ve e a linha seguinte do `stopServer`) e o salvamento passa pelo portao aberto (15,6 s com os 10 s da regra); a JVM saiu 22 s depois do SIGTERM, com a operacao ainda presa |
+
+Conservacao (itens das tres ilhas, por tipo): igual a base nos tres mundos salvos. Nenhum `kill` alem do `kill -TERM` do
+terceiro boot. Threads de fora nas guardas, agora contando tambem `addEntity`, `removeEntity` e `addTileEntity` com a fase
+fechada (m1): as mesmas de antes (`Netty IO`, TAB, `User Authenticator`, `pool-N-thread-M`, so em evento e pacote); **nenhuma
+thread de E/S de chunks em guarda nenhuma** nos tres boots (do boot ate o ultimo `estado` antes da injecao: de 4 a 8 min cada, com os bots sendo teleportados).
+
 ### 10.11 Limites conhecidos e nao verificado
 
 - **Duas threads de regiao em codigo de jogo ao mesmo tempo nunca aconteceu no modpack**: so ha uma regiao elegivel (um
   lote por tick). A concorrencia de verdade so foi exercitada nos testes isolados.
-- **Toda operacao delegada roda dentro do monitor do gerenciador de plugins** (decisao 39f). Para operacao que nao e
-  evento isso cria uma ordem nova de travas (monitor, depois a trava que a operacao pegar); um plugin que segure essa
-  outra trava e chame `callEvent` de outra thread travaria com ela. So no caminho de violacao; o aviso do pedido, a cada
-  fatia, mostra as pilhas. Um evento assincrono disparado dentro da operacao e recusado pelo original com a mensagem "from
-  inside synchronized code" (em serie a mensagem seria "from primary server thread"; o tipo e o mesmo).
+- **A operacao delegada nao roda mais dentro do monitor do gerenciador de plugins** (revisao do passo 6, I2; desvio da
+  frase "toda operacao delegada roda dentro desse monitor", que vinha da decisao 39f; o monitor continua declarado em todo
+  `pedir` e `portao`). O que mudou de comportamento: uma thread de plugin que toma o monitor durante a operacao (um evento
+  sincrono disparado de uma tarefa assincrona) e chega a uma guarda passa pelo portao e escreve junto com a thread do
+  servidor, com os trabalhadores parados ate ela soltar o monitor. So no caminho de violacao. A ordem nova de travas
+  (monitor, depois a trava da operacao) deixou de existir, e um evento assincrono disparado dentro da operacao volta a
+  ser recusado com a mensagem de serie ("from primary server thread").
+- **`callEvent` delegado preso num ouvinte:** a thread do servidor segura o monitor (o proprio `callEvent` o toma) e a
+  parada vinda de outra thread espera em `disablePlugins()`, e o vigia do Spigot no evento de expulsao. Igual a serie
+  (thread principal presa num ouvinte); nao foi mudado.
+- **Menores da revisao do passo 6 que ficaram:** M2 (parada vinda de outra thread com a fase em MONTANDO: um lote que ja
+  chegou sujo ainda roda em serie na juncao, como um tile em serie rodaria no original); M3 (pedido com posicao so suja o
+  lote da regiao alvo; escrita aninhada da mesma operacao em outra regiao nao suja o lote dela); M4 (o efeito de um pedido
+  sai antes dos adiados ja anotados no mesmo lote); M6 (caos e 10^6 ticks do passo 5 nao repetidos com as classes
+  ligadas); codigo de terceiros injetado antes das guardas roda na thread de regiao no caminho de violacao (lista na
+  secao 10.10); a juncao de uma fase abortada aplica adiados com o gancho ja salvando.
 - **Fase abortada:** a juncao ainda aplica os adiados do que rodou, com o gancho de desligamento ja salvando em outra
   thread (a mesma corrida que existe hoje quando o gancho desiste de esperar o laco). Nenhum tile roda mais.
 - **Erro com lotes publicados e sem a fase de volta** (secao 10.4): o ramo existe e para o servidor; nao ha teste que o

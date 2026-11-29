@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Akashic <hoshiestar@localhost>
+Date: Sun, 29 Nov 2026 04:06:12 +0000
+Subject: [PATCH 37/37] paralelo: the stop rule also starts in the Spigot
+ restart-script path, before players are kicked (step 6 review, I1: the
+ watchdog thread no longer waits at the gate); one deadline for all callers,
+ no phase opens after the rule was called even before the first phase (M1),
+ and the suspect list names the delegated operation the server thread is stuck
+ in
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01ELhLZzamveLVoauHRY3hDN
+
+diff --git a/src/main/java/org/spigotmc/RestartCommand.java b/src/main/java/org/spigotmc/RestartCommand.java
+index 07a3793a..b39894dd 100644
+--- a/src/main/java/org/spigotmc/RestartCommand.java
++++ b/src/main/java/org/spigotmc/RestartCommand.java
+@@ -24,6 +24,7 @@ public class RestartCommand extends Command {
+             final File file = new File(SpigotConfig.restartScript);
+             if (file.isFile()) {
+                 System.out.println("Attempting to restart with " + SpigotConfig.restartScript);
++                if (hoshiestar.paralelo.Paralelo.LIGADO) hoshiestar.paralelo.GanchosParalelo.antesDeReiniciar(); // Hoshiestar - paralelo: o vigia do Spigot chama isto na propria thread e expulsa os jogadores ANTES de pedir a saida; com a fase rodando a expulsao ficaria no portao para sempre. A regra de parada (fase abortada, prazo fixo, portao aberto) comeca aqui; nunca lanca; na thread do servidor nao faz nada
+ 
+                 // Forbid new logons
+                 net.minecraft.server.dedicated.DedicatedServer.allowPlayerLogins = false;

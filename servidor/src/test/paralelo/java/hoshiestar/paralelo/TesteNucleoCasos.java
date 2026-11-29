@@ -88,6 +88,9 @@ public final class TesteNucleoCasos {
             caso("portao: com monitor e pedido", 30, () -> portaoComMonitorEPedido(true));
             caso("portao: com monitor e pedido (operacao que nao toma o monitor sozinha)", 30, () -> portaoComMonitorEPedido(false));
             caso("portao: com o monitor, depois de a thread do servidor ja ter saido dele", 30, TesteNucleoCasos::portaoMonitorJaUsado);
+            caso("monitor: operacao presa nao segura o monitor (a parada de outra thread consegue toma-lo)", 30, TesteNucleoCasos::monitorLivreComOperacaoPresa);
+            caso("monitor: operacao que toma o monitor por dentro, com thread estranha chegando ao portao durante ela", 30, TesteNucleoCasos::monitorTomadoDentroDaOperacao);
+            caso("monitor: quem passou pelo portao durante a operacao segura os trabalhadores ate soltar o monitor", 30, TesteNucleoCasos::monitorSeguraOsTrabalhadores);
             caso("portao: confirmacao antes da fase seguinte", 60, TesteNucleoCasos::portaoConfirmacao);
             caso("portao: outro monitor", 30, TesteNucleoCasos::portaoOutroMonitor);
             caso("portao: fases coladas", 60, TesteNucleoCasos::portaoFasesColadas);
@@ -1270,8 +1273,9 @@ public final class TesteNucleoCasos {
                     b.pedir(new Operacao<Void>() {
                         @Override
                         public Void rodar() throws Throwable {
-                            if (!Thread.holdsLock(m)) {
-                                probs.add("a operacao devia rodar com o monitor declarado na mao");
+                            if (Thread.holdsLock(m)) {
+                                // revisao do passo 6 (I2): a thread do servidor passa pelo monitor antes e depois, nunca o segura
+                                probs.add("a operacao nao pode rodar com o monitor declarado na mao da thread do servidor");
                             }
                             opDentro.countDown();
                             // a operacao so termina com a trava do nucleo na mao da thread estranha
@@ -1324,6 +1328,253 @@ public final class TesteNucleoCasos {
         v.sim(b.passagensPeloMonitor() == 0 && b.esperasNoPortao() == 1, "contadores do portao: nenhuma passagem pelo monitor, uma espera");
         v.sim(fimDe(f, pede) == Andamento.Fim.COMPLETO && fimDe(f, longo) == Andamento.Fim.COMPLETO && longo.todos(0, 2000, 1),
                 "a fase terminou inteira: quem pediu e o outro lote completos");
+        fim(b);
+    }
+
+    /** Outra thread consegue entrar em {@code synchronized (m)} dentro de {@code ms}? (Uma thread auxiliar tenta; se nao conseguir, fica para tras como daemon.) */
+    private static boolean consegueOMonitor(final Object m, long ms) throws InterruptedException {
+        final CountDownLatch entrou = new CountDownLatch(1);
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                synchronized (m) {
+                    entrou.countDown();
+                }
+            }
+        }, "quer o monitor");
+        t.setDaemon(true);
+        t.start();
+        return entrou.await(ms, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * Revisao do passo 6, achado I2. Um pedido delegado com o monitor declarado cuja operacao NAO volta (carga de chunk
+     * presa, laco sem fim em codigo de mod): a thread do servidor nao pode ficar dona do monitor do gerenciador de plugins,
+     * senao o {@code stopServer} vindo de outra thread (que comeca por {@code disablePlugins()}, sincronizado nesse monitor)
+     * nunca mais anda. Aqui: outra thread toma o monitor com a operacao presa; {@code encerrar} volta no prazo e lista quem
+     * pediu; depois dele o monitor continua livre (e o que o {@code stopServer} faz em seguida).
+     */
+    static void monitorLivreComOperacaoPresa() throws Throwable {
+        Amb amb = new Amb();
+        final Barreira b = nova(2, amb, FATIA_LONGA);
+        final ConcurrentLinkedQueue<String> probs = new ConcurrentLinkedQueue<String>();
+        final Object m = new Object();
+        final CountDownLatch opDentro = new CountDownLatch(1), soltar = new CountDownLatch(1);
+        final boolean[] opComMonitor = new boolean[1];
+        final boolean[] livre = new boolean[2];
+        final long[] dt = new long[1];
+        final long prazoMs = 400L;
+        final AtomicReference<List<Preso>> presos = new AtomicReference<List<Preso>>();
+        final AtomicReference<Pedido> emServico = new AtomicReference<Pedido>();
+        Lote la = lote(1, 3, 100, new Item() {
+            @Override
+            public void rodar(Lote l, int i) {
+                if (i == 0) {
+                    b.pedir(new Operacao<Void>() {
+                        @Override
+                        public Void rodar() throws Throwable {
+                            opComMonitor[0] = Thread.holdsLock(m);
+                            opDentro.countDown();
+                            soltar.await(20L, TimeUnit.SECONDS); // a operacao presa
+                            return null;
+                        }
+                    }, m, null);
+                }
+            }
+        });
+        Thread gancho = iniciar("gancho de parada", new Caso() {
+            @Override
+            public void rodar() throws Throwable {
+                try {
+                    opDentro.await();
+                    livre[0] = consegueOMonitor(m, 2000L);
+                    emServico.set(b.emServico());
+                    long t0 = System.nanoTime();
+                    presos.set(b.encerrar(prazoMs * MS));
+                    dt[0] = System.nanoTime() - t0;
+                    livre[1] = consegueOMonitor(m, 2000L); // o disablePlugins() que vem logo depois, no stopServer
+                } finally {
+                    soltar.countDown(); // (num servidor de verdade ninguem solta: a operacao esta presa)
+                }
+            }
+        }, probs);
+        b.abrir();
+        Fase f = b.rodar(Collections.singletonList(la));
+        juntar(gancho);
+        b.fechar();
+        v.sim(!opComMonitor[0], "a operacao delegada roda SEM o monitor declarado na mao da thread do servidor");
+        v.sim(livre[0], "com a operacao presa, outra thread toma o monitor declarado (nao fica com a thread do servidor)");
+        v.sim(emServico.get() != null && emServico.get().lote.chave == 1L, "o pedido em atendimento pode ser lido de outra thread, para o log da parada (" + emServico.get() + ")");
+        List<Preso> ps = presos.get();
+        v.sim(ps != null && ps.size() == 1, "encerrar com a operacao presa volta so com a thread que nao acabou (a outra, ociosa, acaba): " + ps);
+        boolean achou = false;
+        if (ps != null) {
+            for (Preso p : ps) {
+                achou |= p.temLote && p.chave == 1L && "pedindo".equals(p.estado);
+            }
+        }
+        v.sim(achou, "e entre elas quem pediu, no meio do item, como 'pedindo' (regiao suspeita) " + ps);
+        v.sim(dt[0] >= prazoMs * MS && dt[0] < prazoMs * MS + 3L * SEG, "encerrar voltou no prazo (" + dt[0] / MS + " ms para " + prazoMs + ")");
+        v.sim(livre[1], "depois da parada o monitor continua livre: o que o stopServer faz em seguida (desligar plugins) nao espera a operacao presa");
+        v.sim(probs.isEmpty(), "sem problema nas threads auxiliares " + probs);
+        Andamento.Fecho fa = andamento(f, la).fecho();
+        v.sim(fa.fim == Andamento.Fim.ABORTADO && la.todos(0, 1, 1) && la.todos(1, 3, 0), "solta a operacao, quem pediu termina o item e nao pega outro (" + fa + ")");
+        v.sim(b.encerrar(5L * SEG).isEmpty(), "e as threads de regiao acabam");
+    }
+
+    /**
+     * Revisao do passo 6 (I2), a outra metade: como a operacao roda fora do monitor, uma thread estranha pode toma-lo
+     * DURANTE a operacao e chegar ao portao. Se ela esperasse ali com o monitor na mao, uma operacao que precisa dele (um
+     * evento sincrono do Bukkit disparado la dentro) travaria o servidor: a thread do servidor esperando o monitor, a
+     * thread estranha esperando a barreira. Ela passa pela excecao do monitor (os trabalhadores estao todos parados) e a
+     * operacao toma o monitor quando ela o solta.
+     */
+    static void monitorTomadoDentroDaOperacao() throws Throwable {
+        Amb amb = new Amb();
+        final Barreira b = nova(2, amb, FATIA_LONGA);
+        final ConcurrentLinkedQueue<String> probs = new ConcurrentLinkedQueue<String>();
+        final List<String> ordem = Collections.synchronizedList(new ArrayList<String>());
+        final Object m = new Object();
+        final CountDownLatch longoComecou = new CountDownLatch(1), opDentro = new CountDownLatch(1);
+        final AtomicInteger passou = new AtomicInteger();
+        final int[] r = {-1};
+        final Lote longo = lote(3, 2000, 50, new Item() {
+            @Override
+            public void rodar(Lote l, int i) {
+                l.dentro = true;
+                if (i == 0) {
+                    longoComecou.countDown();
+                }
+                gastar(i, 20000);
+                l.dentro = false;
+            }
+        });
+        Thread estranha = iniciar("thread estranha que toma o monitor durante a operacao", new Caso() {
+            @Override
+            public void rodar() throws Throwable {
+                opDentro.await();
+                synchronized (m) {
+                    r[0] = b.portao(m);
+                    passou.set(1);
+                    ordem.add("escrita da thread estranha");
+                    if (b.estados().contains("rodando")) {
+                        probs.add("trabalhador rodando durante a escrita da thread estranha: " + b.estados());
+                    }
+                    dormir(60L);
+                    if (longo.dentro || b.estados().contains("rodando")) {
+                        probs.add("trabalhador voltou a rodar com a thread estranha ainda no monitor: " + b.estados());
+                    }
+                }
+            }
+        }, probs);
+        Lote pede = lote(1, 2, 100, new Item() {
+            @Override
+            public void rodar(Lote l, int i) throws Throwable {
+                if (i == 0) {
+                    longoComecou.await();
+                    b.pedir(new Operacao<Void>() {
+                        @Override
+                        public Void rodar() {
+                            opDentro.countDown();
+                            // a thread estranha toma o monitor e chega ao portao com a operacao em curso
+                            if (!esperar(() -> passou.get() == 1 || b.esperandoNoPortao() == 1, 10000L)) {
+                                probs.add("a thread estranha nao chegou ao portao");
+                            }
+                            synchronized (m) { // o evento sincrono disparado dentro da operacao
+                                ordem.add("evento dentro da operacao");
+                            }
+                            return null;
+                        }
+                    }, m, null);
+                }
+            }
+        });
+        b.abrir();
+        Fase f = b.rodar(Arrays.asList(pede, longo));
+        juntar(estranha);
+        b.fechar();
+        v.igual(Barreira.PORTAO_MONITOR, r[0], "a thread estranha que toma o monitor durante a operacao passa pela excecao do monitor (nao espera no portao com ele na mao)");
+        v.igual(Arrays.asList("escrita da thread estranha", "evento dentro da operacao"), ordem,
+                "sem deadlock: a operacao que precisa do monitor por dentro o toma quando a thread estranha solta");
+        v.sim(probs.isEmpty(), "com todos os trabalhadores parados enquanto ela escreve " + probs);
+        v.sim(b.passagensPeloMonitor() == 1, "uma passagem pela excecao do monitor");
+        v.sim(fimDe(f, pede) == Andamento.Fim.COMPLETO && fimDe(f, longo) == Andamento.Fim.COMPLETO && longo.todos(0, 2000, 1),
+                "a fase terminou inteira");
+        fim(b);
+    }
+
+    /**
+     * Revisao do passo 6 (I2), o fecho: a thread estranha que passou pelo portao DURANTE a operacao ainda segura o monitor
+     * (a escrita dela esta em curso) quando a operacao termina. Nenhum trabalhador pode voltar a rodar antes de ela soltar
+     * o monitor: a thread do servidor passa pelo monitor de novo depois da operacao, antes de dar o pedido por pronto.
+     */
+    static void monitorSeguraOsTrabalhadores() throws Throwable {
+        Amb amb = new Amb();
+        final Barreira b = nova(2, amb, FATIA_LONGA);
+        final ConcurrentLinkedQueue<String> probs = new ConcurrentLinkedQueue<String>();
+        final Object m = new Object();
+        final CountDownLatch longoComecou = new CountDownLatch(1), opDentro = new CountDownLatch(1), passou = new CountDownLatch(1),
+                opAcabando = new CountDownLatch(1);
+        final AtomicInteger inicios = new AtomicInteger();
+        final AtomicInteger pedirVoltou = new AtomicInteger();
+        final int[] r = {-1};
+        final Lote longo = lote(3, 2000, 50, new Item() {
+            @Override
+            public void rodar(Lote l, int i) {
+                inicios.incrementAndGet();
+                if (i == 0) {
+                    longoComecou.countDown();
+                }
+                gastar(i, 20000);
+            }
+        });
+        Thread estranha = iniciar("thread estranha que continua no monitor depois da operacao", new Caso() {
+            @Override
+            public void rodar() throws Throwable {
+                opDentro.await();
+                synchronized (m) {
+                    r[0] = b.portao(m);
+                    passou.countDown();
+                    if (!opAcabando.await(10L, TimeUnit.SECONDS)) {
+                        probs.add("a operacao nao acabou");
+                    }
+                    // a operacao esta voltando; a escrita desta thread continua, com o monitor na mao
+                    final int antes = inicios.get();
+                    if (esperar(() -> inicios.get() != antes || pedirVoltou.get() != 0, 400L)) {
+                        probs.add("um trabalhador voltou a rodar (inicios " + antes + " -> " + inicios.get() + ", pedir voltou: " + pedirVoltou.get()
+                                + ") com a thread estranha ainda no monitor");
+                    }
+                }
+            }
+        }, probs);
+        Lote pede = lote(1, 2, 100, new Item() {
+            @Override
+            public void rodar(Lote l, int i) throws Throwable {
+                if (i == 0) {
+                    longoComecou.await();
+                    b.pedir(new Operacao<Void>() {
+                        @Override
+                        public Void rodar() throws Throwable {
+                            opDentro.countDown();
+                            if (!passou.await(10L, TimeUnit.SECONDS)) {
+                                probs.add("a thread estranha nao passou pelo portao durante a operacao");
+                            }
+                            opAcabando.countDown();
+                            return null;
+                        }
+                    }, m, null);
+                    pedirVoltou.set(1);
+                }
+            }
+        });
+        b.abrir();
+        Fase f = b.rodar(Arrays.asList(pede, longo));
+        juntar(estranha);
+        b.fechar();
+        v.igual(Barreira.PORTAO_MONITOR, r[0], "a thread estranha passou pela excecao do monitor durante a operacao");
+        v.sim(probs.isEmpty(), "nenhum trabalhador voltou a rodar enquanto ela ainda segurava o monitor, mesmo com a operacao ja terminada " + probs);
+        v.sim(fimDe(f, pede) == Andamento.Fim.COMPLETO && fimDe(f, longo) == Andamento.Fim.COMPLETO && longo.todos(0, 2000, 1),
+                "depois de ela soltar o monitor a fase terminou inteira");
         fim(b);
     }
 

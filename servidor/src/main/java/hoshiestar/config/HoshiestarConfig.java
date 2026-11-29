@@ -418,7 +418,7 @@ public final class HoshiestarConfig extends YamlConfig {
         "enquanto a thread do servidor espera, e tudo volta a ser serie na juncao. NESTA VERSAO EXISTEM 'sombra' (tudo em",
         "serie, na ordem de sempre; o servidor classifica as regioes e as guardas so contam o que seria ilegal na fase) e",
         "'sombra_ordenada' (a thread do servidor roda sozinha os lotes das regioes elegiveis depois do laco, com os adiados e",
-        "a juncao; nenhuma thread de regiao). Ver 'hoshie paralelo estado' e 'motivos'. O modo paralelo ainda recusa ligar.",
+        "a juncao; nenhuma thread de regiao). Ver 'hoshie paralelo estado' e 'motivos'. 'paralelo' usa threads de regiao.",
         "ligado: false = comportamento original. Lido so no boot. O recurso recusa ligar (motivo no log, em 'hoshie paralelo",
         "motivos' e em 'hoshie status') se: orcamento.ligado for false; o modo for sombra_ordenada ou paralelo e parada.ligado",
         "for false; o modo for paralelo e chunkmap.cache4Seguro for false; a dimensao nao existir; houver classe fora da lista;",

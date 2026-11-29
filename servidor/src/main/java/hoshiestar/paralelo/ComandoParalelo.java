@@ -28,7 +28,7 @@ public final class ComandoParalelo {
     }
 
     public static String ajuda() {
-        return "paralelo [estado|motivos [n]|modo [m]" + (Congelar.TESTE ? "|congelar [tick]|injetar quebrar [x y z]|injetar erro|erro_serie|escrever|carregar|dormir <ms>" : "")
+        return "paralelo [estado|motivos [n]|modo [m]" + (Congelar.TESTE ? "|congelar [tick]|injetar quebrar [x y z]|injetar erro|erro_serie|escrever|carregar|dormir <ms>|prender <ms>" : "")
                 + "] - fase paralela do tick (modos sombra, sombra_ordenada e paralelo; estado, contadores das guardas e motivos)";
     }
 
@@ -203,7 +203,7 @@ public final class ComandoParalelo {
         o.add("mudar o modo em execucao: " + MODO_SO_NO_BOOT + " (nada foi mudado).");
     }
 
-    /** So com -Dhoshiestar.paralelo.teste=true. Passo 4: 'quebrar'. Passo 6: 'erro', 'erro_serie', 'escrever', 'carregar' e 'dormir'. */
+    /** So com -Dhoshiestar.paralelo.teste=true. Passo 4: 'quebrar'. Passo 6: 'erro', 'erro_serie', 'escrever', 'carregar', 'dormir' e 'prender'. */
     private static void injetar(List<String> o, String[] args) {
         if (args.length >= 2 && args[1].equalsIgnoreCase("quebrar")) {
             if (args.length == 2) {
@@ -221,11 +221,12 @@ public final class ComandoParalelo {
         }
         if (args.length >= 2) {
             int qual = Injecao.codigo(args[1]);
-            if (qual >= 0 && qual != Injecao.DORMIR && args.length == 2) {
+            boolean comMs = qual == Injecao.DORMIR || qual == Injecao.PRENDER;
+            if (qual >= 0 && !comMs && args.length == 2) {
                 o.add(Injecao.pedir(qual, 1L));
                 return;
             }
-            if (qual == Injecao.DORMIR && args.length == 3) {
+            if (comMs && args.length == 3) {
                 try {
                     long ms = Long.parseLong(args[2]);
                     if (ms >= 1L && ms <= 600000L) {
@@ -237,7 +238,7 @@ public final class ComandoParalelo {
                 }
             }
         }
-        o.add("uso: hoshie paralelo injetar quebrar [x y z] | erro | erro_serie | escrever | carregar | dormir <ms, 1 a 600000>. Ultimo: " + Injecao.ultimo());
+        o.add("uso: hoshie paralelo injetar quebrar [x y z] | erro | erro_serie | escrever | carregar | dormir <ms, 1 a 600000> | prender <ms, 1 a 600000>. Ultimo: " + Injecao.ultimo());
     }
 
     /** So com -Dhoshiestar.paralelo.teste=true (passo 2 do plano); vale com o recurso ligado ou desligado. */

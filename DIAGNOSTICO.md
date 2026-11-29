@@ -561,6 +561,29 @@ despachado (o baú não ticou, os itens caíram no chão). Os 6 tiles "a mais" n
 do AkashicBellow (y de -70 a -78), com conteúdo idêntico nas quatro execuções. Adiados de som, tick agendado e "não
 descarregar" nunca rodaram no jogo (só nos testes isolados, que agora pegam 22 de 22 defeitos postos de propósito).
 
+**D-76. Modo `paralelo` (passo 6), modpack:** as threads de região ticam os lotes e a thread do servidor espera na
+barreira e atende os pedidos delegados. Fase vazia: 8.400 fases, contadores em zero, espera na barreira 0,001 ms,
+código do paralelo em 1,60% das amostras do JFR da thread do servidor (jar `fe8704f7`, anterior ao final). Com um lote
+de 12 tiles: 0,25 a 0,34 ms por tick, contra 0,09 ms em `sombra_ordenada` (entregar a outra thread custa mais do que
+ticar tão pouco). Operação proibida num tile (`escrever`, `carregar`) vira violação com pilha e roda na thread do servidor
+(`isPrimaryThread()` = true). Em 13 boots nenhuma thread de E/S de chunks chegou a guarda ou portão; chegaram só Netty IO,
+threads do plugin TAB, User Authenticator e um pool, e só a evento e pacote. Itens iguais à base em todos os mundos
+salvos, inclusive os dois com região suspeita. Só há uma região elegível no mundo de teste: duas threads de região em
+código de jogo ao mesmo tempo só foram exercitadas nos testes isolados.
+
+**D-77. Parada com a fase aberta (revisão do passo 6, corrigido):** I1: com script de reinício do Spigot e jogador
+online, o vigia expulsa os jogadores antes de pedir a saída; a expulsão chega a `World.removeEntity`, que espera no
+portão enquanto um tile está preso, e a JVM não sai (no modpack, 122 s no portão). Corrigido: o vigia chama a regra de
+parada antes de expulsar; prazo único de 10 s. I2: uma operação delegada que não volta, atendida segurando o monitor do
+gerenciador de plugins, prendia o `disablePlugins` do `stopServer` e nada era salvo. Corrigido: a operação roda fora do
+monitor; com `injetar prender`, SIGTERM salva e a JVM sai em 22 s com a operação ainda presa. Efeito colateral (N2,
+menor): travamento de três pontas possível se um tile segurar trava própria ao pedir (não ocorre na onda 1).
+
+**D-78. Código de terceiros antes das guardas (passo 6):** nas classes finais, código injetado por mods antes da guarda
+(firewall `allowSetBlock`, TickRelief `skipUnloadedNeighbour`, neostates `wakeHostedWater`, hodgepodge `removeTEcache`,
+saverelief `beforeSave`; EtFuturum depois do `return` novo) roda na thread de região antes de a operação ser delegada,
+só no caminho de violação. Nenhuma classe da onda 1 chega lá.
+
 ## 9. A máquina de produção
 
 7 vCores e 17 GB de RAM, com heap de 14 GB (`-Xms14336M -Xmx14336M`). Sobram cerca de 3 GB

@@ -40,6 +40,11 @@
 #      gerenciador de plugins, thread de E/S de chunks, parada com e sem trabalhador preso) e TesteParaleloJogo (classes
 #      REAIS do build rapido: threads de regiao ticando lotes, pedidos delegados pelos metodos do jogo, nenhum ouvinte de
 #      plugin em thread de regiao, o 'parar' que nunca some, os injetar, a regra de parada com o prazo fixo de 10 s).
+#      Revisao do passo 6: a operacao delegada fora do monitor do gerenciador de plugins (operacao presa nao segura a
+#      parada: TesteNucleoCasos, TesteFaseParalela e, com o SimplePluginManager.disablePlugins() de verdade,
+#      TesteParaleloJogo), a regra de parada chamada pelo reinicio do vigia do Spigot antes de expulsar os jogadores
+#      (TesteParaleloJogo e a ordem no bytecode de RestartCommand, no TesteParaleloBytecode), o prazo unico da parada, a
+#      parada antes da primeira fase e o 'injetar prender'.
 #   3b. TesteCongelar (passo 2; duas vezes, com e sem -Dhoshiestar.paralelo.teste=true): a ferramenta de teste
 #      'hoshie paralelo congelar <tick>' (recusa sem a propriedade, tick que ja passou, troca de pedido, congela uma vez no
 #      tick pedido); o TesteParaleloBytecode confere o gancho no MinecraftServer atras de Congelar.TESTE.
