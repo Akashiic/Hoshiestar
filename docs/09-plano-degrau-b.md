@@ -136,12 +136,16 @@ Regras do pedido delegado (cada uma é requisito e caso de teste do passo 5):
   `synchronized`). Em teste, conferido pelo `ThreadMXBean`.
 - **Escrita delegada em outra região** suja o lote dela: o trabalhador desse lote para no fim do tile corrente e o resto
   do lote roda em série na junção.
+  *(Passo 6, decisão 42f: hoje só a região do alvo do pedido fica suja; uma escrita aninhada da mesma operação em outra
+  região passa direto (menor M3, só no caminho de violação).)*
 - **Depois da primeira violação do tick**, nenhum trabalhador pega lote novo: os lotes que sobraram rodam em série na
   junção, na ordem da chave.
 
 Regras do portão: a thread estranha não tem prazo que a libere com a fase aberta. Exceção única, para não criar espera sem
-fim: se ela segura o monitor do `SimplePluginManager` e um pedido delegado precisa desse monitor, a escrita dela é atendida
-antes, com todos os trabalhadores parados. Na parada do servidor o portão acaba junto com a fase (§7).
+fim: se ela segura o monitor do `SimplePluginManager`, a escrita dela passa, com todos os trabalhadores parados. *(Corrigido
+no passo 6, decisão 42a: a operação delegada roda fora desse monitor, e a thread do servidor passa por ele antes e depois.
+Uma thread de fora que já esperava é atendida antes; uma que toma o monitor durante a operação escreve junto com a
+thread do servidor, como já acontece em série.)* Na parada do servidor o portão acaba junto com a fase (§7).
 
 Escritas e carga de chunk são conferidas sempre. Leitura (`getBlock` W:666, `getTileEntity` W:3188): todas em `sombra`,
 `sombra_ordenada` e teste; 1 a cada N em `paralelo` (é o caminho mais quente do jogo, D-16).
