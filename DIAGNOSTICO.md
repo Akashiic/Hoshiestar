@@ -584,6 +584,26 @@ menor): travamento de três pontas possível se um tile segurar trava própria a
 saverelief `beforeSave`; EtFuturum depois do `return` novo) roda na thread de região antes de a operação ser delegada,
 só no caminho de violação. Nenhuma classe da onda 1 chega lá.
 
+**D-79. Modo `paralelo` com várias regiões (passo 7), modpack, carga sintética:** 8 sítios, 32 mini-bases (192 tiles da
+onda 1); 4 regiões elegíveis de 8 com tile; 4 lotes por tick no máximo, média 3,99 em P1 a P4. O JFR com espera de teste
+de 20 ms por lote amostrou até 3 threads de região na fase ao mesmo tempo, mas 76 de 77 (E3) e 121 de 125 (E4) amostras
+delas estavam na espera de teste e nenhuma em `updateEntity`: a sobreposição de código de tile não foi mostrada (tile da
+onda 1 custa microssegundos). Quais regiões ficam elegíveis depende da janela de chunks de cada bot: distância de visão
+do `spigot.yml` (vale sobre a do `server.properties`), posição dos bots e remoções do preparo não aplicadas em chunk
+descarregado; uma simulação offline reproduz os 120 tiles do passo 7 e os 132 da revisão. Masmorras da camada funda do
+AkashicBellow (spawner e baú em y negativo, criados quando o chunk carrega) e a fenda do DimDoors (recriada pelo
+`RiftRegenerator`) tornam regiões inelegíveis; na produção devem sobrar poucas ou nenhuma região elegível (não medido).
+Custo da fase com 4 lotes baratos: 0,45 a 0,58 ms por tick (0,11 em `sombra_ordenada`).
+
+**D-80. Classes finais da onda 1 (exame do passo 7, bytecode do dump do jar `b300ec39`):** dos seis pontos de código de
+terceiros antes das guardas (D-78), só o `removeTEcache` do hodgepodge em `World.setTileEntity` é alcançável, e só se o
+vizinho do baú não tiver tile válido, caso que o classificador já barra; o código injetado é `iconst_1; ireturn`. O
+`enterPointSound` do akashicmixer roda antes da guarda do som no baú e no baú de ender, mas com o baú fechado (único caso
+em lote) nem o som nem a recontagem de jogadores rodam. Na mesa, MysteriumLib, EtFuturum e PlayerAPI em `getClosestPlayer`
+só leem. Os 124 métodos alcançados têm 0 `monitorenter`; o único `synchronized` (`DeepWorlds.resolve` do Bellow) solta a
+trava antes de qualquer guarda: o N2 não é alcançável pela onda 1. Fora da onda 1: o handler do EtFuturum em
+`setBlockMetadataWithNotify` roda na thread de região depois do pedido delegado e repete o aviso aos observadores.
+
 ## 9. A máquina de produção
 
 7 vCores e 17 GB de RAM, com heap de 14 GB (`-Xms14336M -Xmx14336M`). Sobram cerca de 3 GB
