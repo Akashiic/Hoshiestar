@@ -337,7 +337,7 @@ elif cenario == "sigterm_delegado":
     txt = lido_desde(n)
     for chave in ("parada do servidor com a fase rodando", "CONSERVACAO SUSPEITA", "operacao delegada que nao voltou", "Stopping server", "Saving players", "Saving worlds",
                   "passou porque a fase foi abortada", "a operacao delegada pedida por", "salvamento de parada"):
-        hs = re.findall(r"^\[(\d\d:\d\d:\d\d)\][^\n]*" + re.escape(chave), txt, re.M)
+        hs = r.horas_das_linhas(txt, chave)
         r.log("linhas com '%s': %d %s" % (chave, len(hs), hs[:6]))
     for l in txt.splitlines():
         if "CONSERVACAO SUSPEITA" in l or "operacao delegada que nao voltou" in l or l.startswith("  regiao ") or "[paralelo] parada:" in l:
@@ -372,7 +372,7 @@ elif cenario == "vigia_script":
     txt = lido_desde(n)
     for chave in ('portao: thread "Spigot Watchdog Thread" esperando', "acordou", "parada do servidor com a fase rodando", "CONSERVACAO SUSPEITA", "ja tinha sido chamada",
                   "Stopping server", "lost connection", "passou porque", "esperou a barreira"):
-        hs = re.findall(r"^\[(\d\d:\d\d:\d\d)\][^\n]*" + re.escape(chave), txt, re.M)
+        hs = r.horas_das_linhas(txt, chave)
         r.log("linhas com '%s': %d %s" % (chave, len(hs), hs[:8]))
     fim(True)
     spigot(False)

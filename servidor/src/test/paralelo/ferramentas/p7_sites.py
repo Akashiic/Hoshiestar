@@ -10,7 +10,7 @@ ender, mesa de encantamento, sem funil, sem comparador, sem mob).
   E1, E2       chunks 196 e 255 no eixo X (59 chunks entre os pontos), com raio de visao 4 (view-distance=4): os chunks
                carregados ficam nas secoes 12 e 15..16: 3 secoes de diferenca = JUNTAM (1 regiao)
   F1, F2       chunks 202 e 261 (59 chunks), raio carregado 5 (11x11 chunks por bot): secoes 12 e 16: 4 secoes de diferenca = SEPARADOS (2 regioes)
-  Total: 7 regioes, 32 mini-bases, 8 bots.
+  Total: 7 regioes, 32 mini-bases, 8 bots. Bot de cada sitio: bot_pos() (centro + BOT_DZ em z).
 
 Este modulo so descreve; quem monta e o p7_prep.py.
 """
@@ -34,6 +34,25 @@ SITIOS = [
     ("ParF1", 3240, -3300, 2, 1),
     ("ParF2", 4184, -3300, 2, 1),
 ]
+
+
+# Posicao do bot de cada sitio: UM lugar so define (preparo `gerar`/`construir`/`ajustar`, boots do p7_boot.py, varredura
+# e simulacao usam estas funcoes). 30 blocos ao sul (+z) do centro, como nos boots do passo 7.
+BOT_DZ = 30
+
+# Regiao (letra) que cada sitio forma no jogo: E1 e E2 juntam (3 secoes), F1 e F2 ficam separados (4 secoes).
+REGIAO_DO_SITIO = {"SitioA": "A", "SitioB": "B", "SitioC": "C", "SitioD": "D",
+                   "ParE1": "E", "ParE2": "E", "ParF1": "F1", "ParF2": "F2"}
+REGIOES = ("A", "B", "C", "D", "E", "F1", "F2")
+
+
+def bot_pos(sitio):
+    """(nome, x, z) onde o bot do sitio fica parado."""
+    return (sitio[0], sitio[1], sitio[2] + BOT_DZ)
+
+
+def bot_posicoes():
+    return [bot_pos(s) for s in SITIOS]
 
 
 def cantos(sitio):
@@ -76,6 +95,12 @@ def posicoes(m=None):
 def chunks_do_sitio(sitio, raio=4):
     _, cx, cz, _, _ = sitio
     return set(((cx >> 4) + dx, (cz >> 4) + dz) for dx in range(-raio, raio + 1) for dz in range(-raio, raio + 1))
+
+
+def janela_bot(sitio, raio):
+    """Chunks (cx, cz) a `raio` chunks do chunk do BOT do sitio (nao do centro do sitio)."""
+    _, bx, bz = bot_pos(sitio)
+    return set(((bx >> 4) + dx, (bz >> 4) + dz) for dx in range(-raio, raio + 1) for dz in range(-raio, raio + 1))
 
 
 def secao(x, z):

@@ -604,6 +604,15 @@ só leem. Os 124 métodos alcançados têm 0 `monitorenter`; o único `synchroni
 trava antes de qualquer guarda: o N2 não é alcançável pela onda 1. Fora da onda 1: o handler do EtFuturum em
 `setBlockMetadataWithNotify` roda na thread de região depois do pedido delegado e repete o aviso aos observadores.
 
+**D-81. Protocolo do servidor modificado por mods e janela dos bots (complemento 7b):** o servidor não usa o layout
+puro dos pacotes 1.7.10: o AkashicBellow (`MixinC08..._SignedY`, `MixinC07..._SignedY`) lê o Y como short com sinal; o
+EndlessIDs (`PacketBufferMixin`) escreve o id do item no slot como int (vazio = -1; o C08 fica com 18 bytes); com ChunkAPI e
+EndlessIDs o S23 vem como long (x26/y12/z26) mais gerenciadores. Cliente de teste com layout puro é derrubado no primeiro
+clique (`DecoderException`). Com a distância de visão fixada em 4 no `spigot.yml` e no `server.properties` (janela 9×9),
+as regiões elegíveis no mundo de teste passam a ser A, B, C e E (132 tiles), e não A, C, F1 e F2 (120) como no passo 7.
+Remoções por `setblock` em chunk descarregado respondem "fora do mundo" e não são aplicadas; chunk recém-carregado ganha
+masmorra funda do AkashicBellow e pede nova varredura.
+
 ## 9. A máquina de produção
 
 7 vCores e 17 GB de RAM, com heap de 14 GB (`-Xms14336M -Xmx14336M`). Sobram cerca de 3 GB

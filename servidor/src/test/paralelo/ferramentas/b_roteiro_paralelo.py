@@ -67,6 +67,18 @@ def tamanho(arq):
         return 0
 
 
+def horas_das_linhas(txt, chave):
+    """Uma entrada por linha do console que CONTEM `chave` em qualquer lugar da linha: a hora '[HH:MM:SS]' do inicio, ou
+    '-' quando a linha nao tem esse prefixo (as linhas '[Hoshiestar] [paralelo] [direto] ...' e as de continuacao com
+    recuo nao tem). Nao pode exigir o prefixo: o passo 7 (m3 da revisao) deu falso 0 por isso."""
+    out = []
+    for l in txt.splitlines():
+        if chave in l:
+            m = re.match(r"\[(\d\d:\d\d:\d\d)\]", l)
+            out.append(m.group(1) if m else "-")
+    return out
+
+
 def esperar_texto(arq, texto, desde=0, limite=900, passo=5):
     fim = time.time() + limite
     while time.time() < fim:

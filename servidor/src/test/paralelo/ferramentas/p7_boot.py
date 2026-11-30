@@ -54,13 +54,13 @@ cenario = a.cenario
 saida = os.path.abspath(a.saida)
 base = os.path.abspath(a.base)
 rot = a.rotulo or cenario
-logdir = P + "/logs-" + rot
+logdir = L.SAIDA + "/logs-" + rot
 os.makedirs(logdir, exist_ok=True)
 MODOS = ("desligado", "sombra", "sombra_ordenada", "paralelo")
 
 
 def bot_pos():
-    return [(s[0], s[1], s[2] + 30) for s in sites.SITIOS]
+    return sites.bot_posicoes()      # o MESMO lugar do preparo (p7_prep.py) e da simulacao (p7_janela.py)
 
 
 def config():
@@ -86,7 +86,7 @@ def config():
 def spigot(vigia):
     """Prazo do vigia do Spigot na copia (so vigia_*). O original e guardado e devolvido no fim. Nao imprime valores."""
     p = copia + "/spigot.yml"
-    guardado = P + "/spigot.yml.antes-do-vigia"
+    guardado = L.SAIDA + "/spigot.yml.antes-do-vigia"
     if not vigia:
         if os.path.isfile(guardado):
             shutil.copyfile(guardado, p)
@@ -172,10 +172,14 @@ if cenario != "religar" and cenario not in MODOS and cenario not in (
         "sigterm_preso", "sigterm_delegado", "vigia_spigot", "vigia_script", "recusa", "diag", "rebaixar_erro"):
     sys.exit("cenario desconhecido: " + cenario)
 
-L.preparar_copia(base, config(), view=4)
+L.preparar_copia(base, config(), view=L.VIEW)
 spigot(False)
 if cenario in ("vigia_spigot", "vigia_script") and not spigot(True):
     sys.exit("nao consegui reduzir o prazo do vigia do Spigot na copia")
+# spigot(False/True) mexe no spigot.yml (devolve o guardado): reaplica e confere a distancia de visao DEPOIS dele
+L.fixar_visao(copia, L.VIEW)
+if not L.conferir_visao_arquivo(copia, L.VIEW):
+    sys.exit("ERRO: a distancia de visao da copia nao e a fixada (arquivos)")
 props = ["-Dhoshiestar.paralelo.teste=true"]
 if cenario in ("estresse", "bordas"):
     props.append("-Dhoshiestar.orcamento.teste=true")   # hoshie regioes teste <x z> <ms>: espera de teste por regiao
@@ -200,9 +204,13 @@ if cenario == "recusa":
     fim(False)
     sys.exit(0)
 
+if not L.conferir_visao_arquivo(copia, L.VIEW):      # depois do 'Done': o servidor pode ter reescrito o spigot.yml
+    r.log("ERRO: a distancia de visao da copia nao e a fixada (arquivos, depois de subir)")
 ok_bots = bots.entrar(t0, 60)
 ok_tp = bots.teleportar()
 time.sleep(45)   # carga dos chunks em volta de cada bot e o aquecimento da fase
+if not L.conferir_visao_jogo(copia, L.VIEW):
+    r.log("ERRO: o jogo nao mostra a distancia de visao fixada (chunks por regiao acima)")
 
 if cenario == "diag":
     time.sleep(60)
@@ -486,7 +494,7 @@ elif cenario in ("sigterm_preso", "vigia_spigot"):
     txt0 = n
     fim(True)
     for chave in ("CONSERVACAO SUSPEITA", "parada do servidor com a fase rodando", "The server has stopped responding", "passou porque"):
-        hs = re.findall(r"^\[(\d\d:\d\d:\d\d)\][^\n]*" + re.escape(chave), L.lido_desde(cl, txt0), re.M)
+        hs = r.horas_das_linhas(L.lido_desde(cl, txt0), chave)
         r.log("linhas com '%s': %d %s" % (chave, len(hs), hs[:6]))
     spigot(False)
 elif cenario == "sigterm_delegado":
@@ -510,7 +518,7 @@ elif cenario == "sigterm_delegado":
         r.log("AINDA LIGADA: dois thread dumps guardados; NAO usei kill -9")
     txt = L.lido_desde(cl, n)
     for chave in ("parada do servidor com a fase rodando", "CONSERVACAO SUSPEITA", "operacao delegada que nao voltou", "Stopping server", "Saving worlds", "passou porque"):
-        hs = re.findall(r"^\[(\d\d:\d\d:\d\d)\][^\n]*" + re.escape(chave), txt, re.M)
+        hs = r.horas_das_linhas(txt, chave)
         r.log("linhas com '%s': %d %s" % (chave, len(hs), hs[:6]))
     for l in txt.splitlines():
         if "CONSERVACAO SUSPEITA" in l or "operacao delegada que nao voltou" in l or l.startswith("  regiao ") or "[paralelo] parada:" in l:
@@ -545,7 +553,7 @@ elif cenario == "vigia_script":
     txt = L.lido_desde(cl, n)
     for chave in ('portao: thread "Spigot Watchdog Thread" esperando', "acordou", "parada do servidor com a fase rodando", "CONSERVACAO SUSPEITA",
                   "ja tinha sido chamada", "Stopping server", "lost connection", "passou porque", "esperou a barreira"):
-        hs = re.findall(r"^\[(\d\d:\d\d:\d\d)\][^\n]*" + re.escape(chave), txt, re.M)
+        hs = r.horas_das_linhas(txt, chave)
         r.log("linhas com '%s': %d %s" % (chave, len(hs), hs[:8]))
     fim(True)
     spigot(False)

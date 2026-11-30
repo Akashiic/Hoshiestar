@@ -17,6 +17,11 @@ import p7_sites as sites  # noqa: E402
 
 P = S + "/degrauB/p7"
 COPIA = P + "/copia"
+# Onde ficam as SAIDAS (remover.txt, consoles, mundos novos, logs de bots). Por padrao P (como no passo 7); para um
+# trabalho novo (7b) defina P7_SAIDA e o material do passo 7 nao e tocado. A copia e as bases de entrada ficam em P.
+SAIDA = os.environ.get("P7_SAIDA", P)
+os.makedirs(SAIDA, exist_ok=True)
+VIEW = 4          # distancia de visao dos testes (spigot.yml e server.properties recebem este MESMO valor)
 BOT = os.environ.get("HOSHIE_BOT", "/home/user/Hoshiestar/tools/bot_anda.py")
 JAR = S + "/degrauB/p6c/jar-p6c.jar"
 
@@ -44,7 +49,83 @@ def yml(modo="paralelo", classes="mesa,bau,bau_ender", threads=3, parada=True, e
     return s
 
 
-def preparar_copia(base_mundo, texto_yml, view=4):
+def _inteiros_da_chave(texto, padrao):
+    return [int(m.group(2)) for m in re.finditer(padrao, texto)]
+
+
+_RE_SPIGOT = r"(?m)^(\s+view-distance:)[ \t]*(-?\d+)[ \t]*$"
+_RE_PROPS = r"(?m)^(view-distance=)(-?\d+)[ \t]*$"
+
+
+def fixar_visao(copia, view):
+    """Escreve o MESMO view-distance no server.properties e no spigot.yml da copia (o que vale e o do spigot.yml: o
+    server.properties so e o padrao quando a chave nao existe; causa-passo7 E1). A chave do spigot.yml tem de existir
+    uma vez so (uma secao de mundo sobrescreveria a 'default'). Imprime so o valor que ESTE roteiro escreveu."""
+    p = copia + "/server.properties"
+    s = open(p).read()
+    if re.search(r"(?m)^view-distance=", s):
+        s = re.sub(r"(?m)^view-distance=.*$", "view-distance=%d" % view, s)
+    else:
+        s += "view-distance=%d\n" % view
+    open(p, "w").write(s)
+    sp = copia + "/spigot.yml"
+    if os.path.isfile(sp):
+        t = open(sp).read()
+        n = len(re.findall(r"(?m)^\s+view-distance:", t))
+        if n != 1:
+            sys.exit("ERRO: o spigot.yml da copia tem %d chaves view-distance (esperava 1); nao mexo" % n)
+        t = re.sub(r"(?m)^(\s+view-distance:).*$", lambda m: m.group(1) + " %d" % view, t)
+        open(sp, "w").write(t)
+        r.log("distancia de visao fixada em %d: server.properties e spigot.yml" % view)
+    else:
+        r.log("distancia de visao fixada em %d no server.properties; spigot.yml ainda nao existe (nasce com este valor no 1o boot)" % view)
+
+
+def conferir_visao_arquivo(copia, view):
+    """Confere (sem imprimir valor de config) que server.properties e spigot.yml tem exatamente `view`. Se o spigot.yml
+    ainda nao existe, so o server.properties conta. Devolve True/False e imprime igual/diferente."""
+    ok = True
+    props = open(copia + "/server.properties").read()
+    vp = _inteiros_da_chave(props, _RE_PROPS)
+    ok_p = vp == [view]
+    sp = copia + "/spigot.yml"
+    if os.path.isfile(sp):
+        vs = _inteiros_da_chave(open(sp).read(), _RE_SPIGOT)
+        ok_s = vs == [view]
+        extra = "spigot.yml: %s" % ("igual" if ok_s else "DIFERENTE")
+    else:
+        ok_s, extra = True, "spigot.yml: ainda nao existe"
+    ok = ok_p and ok_s
+    r.log("visao fixada (arquivos): server.properties: %s; %s" % ("igual" if ok_p else "DIFERENTE", extra))
+    return ok
+
+
+def conferir_visao_jogo(copia, view, limite=150):
+    """Depois de os bots entrarem: 'hoshie regioes' tem de mostrar (2*view+1)^2 chunks em alguma regiao de 1 bot so e
+    nenhuma com menos que isso (os chunks demoram a carregar: repete ate `limite` s). E o que o JOGO enxerga; se o
+    spigot.yml tivesse outro valor, nenhuma regiao teria exatamente esse numero."""
+    esperado = (2 * view + 1) ** 2
+    fim = time.time() + limite
+    cont = []
+    while True:
+        cl = copia + "/console.log"
+        n = r.tamanho(cl)
+        r.cmd(copia, "hoshie regioes")
+        time.sleep(5)
+        txt = lido_desde(cl, n)
+        cont = [int(m.group(1)) for m in re.finditer(r"#\d+ dim 0 x -?\d+\.\.-?\d+ z -?\d+\.\.-?\d+ \| (\d+) chunks", txt)]
+        if cont and esperado in cont and min(cont) >= esperado:
+            break
+        if time.time() > fim:
+            break
+        time.sleep(10)
+    ok = bool(cont) and esperado in cont and min(cont) >= esperado
+    r.log("visao fixada (jogo): chunks por regiao %s; esperado %d numa regiao de 1 bot e nenhuma abaixo: %s" % (
+        sorted(cont), esperado, "ok" if ok else "FALHOU"))
+    return ok
+
+
+def preparar_copia(base_mundo, texto_yml, view=VIEW):
     """Restaura o mundo base na copia, tira os arquivos de jogador, escreve hoshiestar.yml e a distancia de visao."""
     if r.algum_servidor():
         sys.exit("ERRO: ha servidor de teste ligado: nao mexo na copia (um por vez)")
@@ -56,10 +137,7 @@ def preparar_copia(base_mundo, texto_yml, view=4):
         for f in os.listdir(pd):
             os.remove(os.path.join(pd, f))
     open(COPIA + "/hoshiestar.yml", "w").write(texto_yml)
-    p = COPIA + "/server.properties"
-    s = open(p).read()
-    s = re.sub(r"(?m)^view-distance=.*$", "view-distance=%d" % view, s)
-    open(p, "w").write(s)
+    fixar_visao(COPIA, view)
 
 
 def lido_desde(cl, n):
@@ -124,8 +202,8 @@ class Bots:
             txt = self.lido()
             ok = 0
             for n, x, z in self.nomes_pos:
-                pos = re.findall(r"\[%s\] teleportado para (-?[\d.]+) " % re.escape(n), txt)
-                if pos and abs(float(pos[-1]) - x) < 10:
+                pos = re.findall(r"\[%s\] teleportado para (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)" % re.escape(n), txt)
+                if pos and abs(float(pos[-1][0]) - x) < 10 and abs(float(pos[-1][2]) - z) < 10:
                     ok += 1
             if ok == len(self.nomes_pos):
                 break
