@@ -291,7 +291,7 @@ final class OrdenadaJogo {
                 c.falhaNaFase = temErroOuMorte(and);
                 c.violacoes = fr.pedidos.size();
                 c.violou = c.violacoes > 0;
-                c.invariante = !fr.invariantes.isEmpty();
+                c.invariante = !fr.invariantes.isEmpty() && !fr.abortada; // Hoshiestar (revisao final do passo 9, m1): fase abortada pela parada nao e violacao
                 if (c.invariante) {
                     P.invariantesFase++;
                 }

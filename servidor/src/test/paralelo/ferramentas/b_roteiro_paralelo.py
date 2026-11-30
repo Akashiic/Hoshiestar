@@ -46,9 +46,10 @@ def log(s):
 def pids_da(copia):
     out = []
     r = subprocess.run(["pgrep", "-f", "server.jar nogui"], stdout=subprocess.PIPE, universal_newlines=True)
+    copia = os.path.realpath(copia)      # a copia pode ser dada por um caminho com link simbolico; /proc/<pid>/cwd e o real
     for p in r.stdout.split():
         try:
-            if os.readlink("/proc/%s/cwd" % p) == copia:
+            if os.path.realpath("/proc/%s/cwd" % p) == copia:
                 out.append(int(p))
         except OSError:
             pass

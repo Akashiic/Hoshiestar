@@ -407,9 +407,10 @@ elif cenario == "erro_serie":
     fim(True)
 elif cenario == "quebrar":
     n = r.tamanho(cl)
-    x, y, z = sites.todas()[0][2] + 1, 4, sites.todas()[0][3] + 1
+    kq = int(os.environ.get("P7_QUEBRAR_K", "0"))   # mini-base cujo bau simples e quebrado (0 = a do passo 7; em mundo que ja passou pelo caso B do 7b, o 0 nao tem mais bau: use 1)
+    x, y, z = sites.todas()[kq][2] + 1, 4, sites.todas()[kq][3] + 1
     r.cmd(copia, "hoshie paralelo injetar quebrar %d %d %d" % (x, y, z))
-    r.log("injetar quebrar pedido (bau simples da mini-base 0, sitio A)")
+    r.log("injetar quebrar pedido (bau simples da mini-base %d, %s)" % (kq, sites.todas()[kq][1]))
     ok = r.esperar_texto(cl, "reconferencia", desde=n, limite=60, passo=1)
     time.sleep(5)
     for l in L.lido_desde(cl, n).splitlines():

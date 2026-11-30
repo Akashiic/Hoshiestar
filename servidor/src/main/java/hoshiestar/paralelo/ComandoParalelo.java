@@ -135,6 +135,9 @@ public final class ComandoParalelo {
                 + "); esperas no portao " + b.esperasNoPortao() + " (pela excecao do monitor " + b.passagensPeloMonitor() + "); threads de E/S de chunks"
                 + " numa guarda com a fase rodando " + fp.esDeChunksNaGuarda() + "; adiados anotados por thread de regiao " + fp.adiadosNaFase()
                 + "; leituras conferidas " + fp.leiturasConferidas());
+        // Hoshiestar (revisao da correcao do I1, m-A): a conferencia das fotos dispensada tem de aparecer
+        o.add("  fotos dos invariantes: fases sem conferencia " + fp.fasesSemConferencia() + "; diferencas descontadas " + fp.diferencasDescontadas()
+                + "; escritas de fora (hora anotada) " + fp.escritasDeFora());
         o.add("  parada: com a fase rodando, o stopServer vindo de outra thread espera os trabalhadores ate " + (FaseParalela.PRAZO_DA_PARADA_NS / 1000000000L)
                 + " s antes de salvar (esse tempo conta dentro de parada.espera_salvar_segundos)"
                 + (FaseParalela.ultimaParada != null ? "; ultima parada: " + FaseParalela.ultimaParada : ""));

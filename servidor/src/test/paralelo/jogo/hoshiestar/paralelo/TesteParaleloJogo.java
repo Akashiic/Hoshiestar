@@ -13,6 +13,7 @@ package hoshiestar.paralelo;
 
 import hoshiestar.teste.Verifica;
 import net.minecraft.block.Block;
+import net.minecraft.block.material.Material;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.world.ChunkPosition;
 import net.minecraft.world.WorldServer;
@@ -146,6 +147,33 @@ public final class TesteParaleloJogo {
 
     static int x(int regiao, int k) {
         return regiao * 256 + 16 + 2 * k;
+    }
+
+    /**
+     * Revisao final do passo 9, I1: bloco cujo {@code getMaterial} (chamado pelo {@code WorldServer.func_147446_b} de verdade
+     * DEPOIS da guarda e ANTES de por o tick na fila) segura a thread {@link #segurarEm} ate {@link #soltar}. Assim a escrita
+     * de uma thread de fora que ja passou pela guarda cai exatamente onde o teste quer.
+     */
+    public static class BlocoQueSegura extends Block {
+        static volatile Thread segurarEm;
+        static volatile CountDownLatch entrou, soltar;
+
+        protected BlocoQueSegura() {
+            super(null); // nunca chamado: o teste cria sem construtor
+        }
+
+        @Override
+        public Material getMaterial() {
+            if (Thread.currentThread() == segurarEm) {
+                entrou.countDown();
+                try {
+                    soltar.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return null;
+        }
     }
 
     static Tile tile(String nome, int regiao, int k) throws Exception {
@@ -314,10 +342,13 @@ public final class TesteParaleloJogo {
             delegados(P);
             eventos();
             cargaDeChunk();
+            escritaDeForaNaFase(P);
             pararNuncaSome(P);
             injetar();
             parada();
             diagnosticoComAFaseFechada();
+            horaDeForaComAFaseFechada(P);
+            abortadaComFotoQueFalha(P);
             reinicioPeloVigia();
             paradaComOperacaoDelegadaPresa();
         } catch (Throwable t) {
@@ -528,6 +559,124 @@ public final class TesteParaleloJogo {
         v.sim(r != null, "carga de chunk dentro do lote e violacao: parar");
     }
 
+    /**
+     * Revisao final do passo 9, I1: escrita guardada de verdade ({@code WorldServer.func_147446_b}, tick agendado) vinda de
+     * uma thread de fora, com a ordem forcada pelo {@link BlocoQueSegura}. (a) A thread passou pela guarda com a fase
+     * FECHADA e escreve no meio da fase seguinte (a escrita em curso quando a fase abre). (b) A thread esperou no portao, foi
+     * solta no fim de uma fase e escreve no meio da fase seguinte. Nenhuma das duas pode virar "invariante da fase quebrado"
+     * (o plano da a espera no portao como legal). Antes, o controle: a escrita guardada da PROPRIA thread do servidor antes da
+     * fase nao desliga a conferencia, e um tile que mexe numa lista sem guarda continua sendo violacao.
+     */
+    static void escritaDeForaNaFase(Painel P) throws Exception {
+        final WorldServer w = ws;
+        TreeSet<?> fila = (TreeSet<?>) ApoioJogo.ler(ws, "pendingTickListEntriesTreeSet");
+        // controle: longe de qualquer escrita de fora (a margem da FaseParalela e de 1 s)
+        Thread.sleep(1300);
+        Guardas.fase = Guardas.FECHADA;
+        ws.func_147446_b(x(3, 0), 4, 8, bloco, 5, 0); // escrita guardada da thread do servidor, antes da fase
+        Tile c1 = tile("q1", 1, 100);
+        final List<Object> ents = ws.loadedEntityList;
+        final Object intruso = new Object();
+        c1.acao = new Acao() {
+            @Override
+            public void rodar(Tile t) {
+                ents.add(intruso); // lista de entidades mexida sem guarda, numa thread de regiao
+            }
+        };
+        long inv0 = P.invariantesFase;
+        RuntimeException r = tick(c1);
+        ents.remove(intruso);
+        v.sim(r != null && temNaCausa(r, "invariante") && P.invariantesFase == inv0 + 1,
+                "controle: tile que mexe na lista sem guarda continua sendo 'invariante quebrado', mesmo com escrita guardada da thread do servidor logo antes (" + r + ")");
+
+        final BlocoQueSegura segura = cru(BlocoQueSegura.class);
+        // (a) a escrita ja em curso quando a fase abre
+        final CountDownLatch fez = new CountDownLatch(1);
+        BlocoQueSegura.entrou = new CountDownLatch(1);
+        BlocoQueSegura.soltar = new CountDownLatch(1);
+        Thread fora = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                w.func_147446_b(x(3, 1), 4, 8, segura, 5, 0); // guarda com a fase FECHADA; segura no getMaterial
+                fez.countDown();
+            }
+        }, "Plugin assincrono (teste, escrita em curso)");
+        BlocoQueSegura.segurarEm = fora;
+        fora.setDaemon(true);
+        Guardas.fase = Guardas.FECHADA;
+        fora.start();
+        v.sim(BlocoQueSegura.entrou.await(10, TimeUnit.SECONDS), "(a) a thread de fora passou pela guarda e esta no meio do func_147446_b");
+        Tile a1 = tile("q2", 1, 101);
+        a1.acao = new Acao() {
+            @Override
+            public void rodar(Tile t) throws Throwable {
+                BlocoQueSegura.soltar.countDown();
+                fez.await(10, TimeUnit.SECONDS); // a escrita de fora cai entre as duas fotos
+            }
+        };
+        int tam0 = fila.size();
+        inv0 = P.invariantesFase;
+        long viol0 = P.violacoesFase;
+        r = tick(a1);
+        fora.join(5000);
+        v.sim(fila.size() == tam0 + 1, "(a) a escrita de fora foi feita durante a fase (fila de ticks agendados: " + tam0 + " -> " + fila.size() + ")");
+        v.sim(r == null && P.invariantesFase == inv0 && P.violacoesFase == viol0,
+                "(a) escrita guardada de thread de fora em curso quando a fase abre: sem 'invariante quebrado' e sem crash (" + r + ")");
+
+        // (b) solta pelo portao no fim de uma fase, escreve no meio da seguinte
+        final CountDownLatch vai2 = new CountDownLatch(1), fez2 = new CountDownLatch(1);
+        BlocoQueSegura.entrou = new CountDownLatch(1);
+        BlocoQueSegura.soltar = new CountDownLatch(1);
+        final FaseParalela fp = FaseParalela.atual;
+        final long esperas0 = fp.esperasNoPortao();
+        Thread fora2 = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    vai2.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                w.func_147446_b(x(3, 2), 4, 8, segura, 5, 0); // fase RODANDO: espera no portao; solta, segura no getMaterial
+                fez2.countDown();
+            }
+        }, "Plugin assincrono (teste, solta pelo portao)");
+        BlocoQueSegura.segurarEm = fora2;
+        fora2.setDaemon(true);
+        fora2.start();
+        Tile b1 = tile("q3", 1, 102);
+        b1.acao = new Acao() {
+            @Override
+            public void rodar(Tile t) {
+                vai2.countDown();
+                long fim = System.nanoTime() + 5000000000L;
+                while (fp.barreira().esperandoNoPortao() == 0 && System.nanoTime() < fim) {
+                    Thread.yield();
+                }
+            }
+        };
+        inv0 = P.invariantesFase;
+        r = tick(b1);
+        v.sim(BlocoQueSegura.entrou.await(10, TimeUnit.SECONDS) && fp.esperasNoPortao() == esperas0 + 1,
+                "(b) a thread de fora esperou no portao, foi solta no fim da fase e esta no meio do func_147446_b");
+        v.sim(r == null && P.invariantesFase == inv0, "(b) a fase em que ela esperou: sem crash (" + r + ")");
+        Tile b2 = tile("q4", 1, 103);
+        b2.acao = new Acao() {
+            @Override
+            public void rodar(Tile t) throws Throwable {
+                BlocoQueSegura.soltar.countDown();
+                fez2.await(10, TimeUnit.SECONDS);
+            }
+        };
+        tam0 = fila.size();
+        r = tick(b2);
+        fora2.join(5000);
+        v.sim(fila.size() == tam0 + 1, "(b) a escrita de fora foi feita durante a fase seguinte (" + tam0 + " -> " + fila.size() + ")");
+        v.sim(r == null && P.invariantesFase == inv0,
+                "(b) escrita guardada de thread de fora solta pelo portao e feita na fase seguinte: sem 'invariante quebrado' e sem crash (" + r + ")");
+        BlocoQueSegura.segurarEm = null;
+    }
+
     /** 5. Revisao 2 do passo 4, n1: uma excecao de terceiros com toString quebrado nao faz o 'parar' sumir, nos dois modos. */
     static void pararNuncaSome(Painel P) throws Exception {
         for (final boolean paralela : new boolean[] {true, false}) {
@@ -725,6 +874,118 @@ public final class TesteParaleloJogo {
                 && d.contains("Chunk I/O Executor Thread-# -> add_tile: 1"),
                 "fase fechada: o diagnostico de teste conta a thread de fora nas guardas de addEntity, removeEntity e addTileEntity (" + d + ")");
         Diagnostico.zerar();
+    }
+
+    /**
+     * 8b. Revisao da correcao do I1, m-C e m-E. (m-C) A fase do servidor nasce no primeiro tick ({@code ParaleloJogo.fase}) e a
+     * criacao conta como escrita de fora: um tile que mexe na lista sem guarda logo depois nao vira "invariante quebrado" (a
+     * fase nao compara e diz por que). (m-E) As guardas que voltam cedo com a fase FECHADA ({@code addEntity},
+     * {@code removeEntity}, {@code addTileEntity}) e o {@code loadChunk} de chunk presente ({@code naoDescarregar}) anotam a
+     * hora quando a thread e de fora; na thread do servidor, nao.
+     */
+    static void horaDeForaComAFaseFechada(Painel P) throws Exception {
+        faseNova();
+        Tile c1 = tile("h1", 1, 125);
+        final List<Object> ents = ws.loadedEntityList;
+        final Object intruso = new Object();
+        c1.acao = new Acao() {
+            @Override
+            public void rodar(Tile t) {
+                ents.add(intruso); // a escrita de fora que comecou antes de a fase existir (sem hora: nao havia fase)
+            }
+        };
+        long inv0 = P.invariantesFase;
+        RuntimeException r = tick(c1); // o abrir cria a fase (ParaleloJogo.fase) neste tick
+        ents.remove(intruso);
+        FaseParalela fp = FaseParalela.atual;
+        v.sim(r == null && P.invariantesFase == inv0 && fp.fasesSemConferencia() == 1L && fp.diferencasDescontadas() == 1L && fp.escritasDeFora() == 0L,
+                "(m-C) primeira fase logo depois de a fase do servidor nascer: nao compara as fotos, sem crash (" + r + "; sem conferencia "
+                        + fp.fasesSemConferencia() + ", descontadas " + fp.diferencasDescontadas() + ")");
+
+        Guardas.fase = Guardas.FECHADA;
+        Guardas.servidor = Thread.currentThread();
+        final net.minecraft.entity.Entity e = cru(net.minecraft.entity.item.EntityItem.class);
+        final Tile t = tile("h2", 1, 126);
+        final String[] nomes = {"addEntity", "removeEntity", "addTileEntity", "loadChunk (naoDescarregar)"};
+        final Runnable[] ganchos = {
+            new Runnable() {
+                @Override
+                public void run() {
+                    GanchosParalelo.adicionarEntidade(ws, e);
+                }
+            },
+            new Runnable() {
+                @Override
+                public void run() {
+                    GanchosParalelo.removerEntidade(ws, e);
+                }
+            },
+            new Runnable() {
+                @Override
+                public void run() {
+                    GanchosParalelo.adicionarTile(ws, t);
+                }
+            },
+            new Runnable() {
+                @Override
+                public void run() {
+                    GanchosAdiados.naoDescarregar(null, 0, 0, null); // fase FECHADA: volta antes de olhar o provedor
+                }
+            }};
+        for (int i = 0; i < ganchos.length; i++) {
+            long n0 = fp.escritasDeFora();
+            ganchos[i].run(); // thread do servidor
+            v.igual(n0, fp.escritasDeFora(), "(m-E) " + nomes[i] + " com a fase FECHADA na thread do servidor: nao anota a hora");
+            Thread fora = new Thread(ganchos[i], "Plugin assincrono (teste, hora de fora)");
+            fora.setDaemon(true);
+            fora.start();
+            fora.join(5000);
+            v.igual(n0 + 1, fp.escritasDeFora(), "(m-E) " + nomes[i] + " com a fase FECHADA numa thread de fora: anota a hora (uma vez)");
+        }
+    }
+
+    /**
+     * 8c. Revisao da correcao do I1, m-E ({@code OrdenadaJogo}: {@code c.invariante = ... && !fr.abortada}): fase abortada
+     * pela parada cuja foto "depois" falha (o unico caminho em que uma fase abortada volta com invariante: o erro na foto conta
+     * como quebrado) nao e violacao nem crash.
+     */
+    static void abortadaComFotoQueFalha(Painel P) throws Exception {
+        faseNova();
+        final CountDownLatch dentro = new CountDownLatch(1), soltar = new CountDownLatch(1);
+        final Tile a1 = tile("w1", 1, 127);
+        a1.acao = new Acao() {
+            @Override
+            public void rodar(Tile t) throws InterruptedException {
+                dentro.countDown();
+                soltar.await(30, TimeUnit.SECONDS);
+            }
+        };
+        final AtomicInteger parou = new AtomicInteger(-1);
+        Thread gancho = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    dentro.await(30, TimeUnit.SECONDS);
+                    FaseParalela.atual.parar(300L * 1000000L); // a regra de parada, com prazo curto: aborta a fase
+                    fMundoDaFase.set(null, null); // a foto "depois" vai lancar (mundo da fase sumiu)
+                    parou.set(1);
+                } catch (Throwable x) {
+                    parou.set(0);
+                } finally {
+                    soltar.countDown();
+                }
+            }
+        }, "gancho de desligamento do teste (foto que falha)");
+        gancho.setDaemon(true);
+        gancho.start();
+        long inv0 = P.invariantesFase;
+        RuntimeException r = tick(a1);
+        gancho.join(10000);
+        fMundoDaFase.set(null, ws);
+        v.igual(1, parou.get(), "a parada abortou a fase e o mundo da fase sumiu antes da foto 'depois'");
+        v.sim(r == null && P.invariantesFase == inv0, "fase abortada com a foto 'depois' falhando: nao e 'invariante quebrado' nem crash (" + r + ")");
+        Guardas.fase = Guardas.FECHADA;
+        OrdenadaJogo.paralela = false;
     }
 
     /**

@@ -355,6 +355,7 @@ public final class GanchosAdiados {
      */
     public static boolean naoDescarregar(final ChunkProviderServer cps, final int x, final int z, Runnable r) {
         if (Guardas.fase == Guardas.FECHADA) {
+            FaseParalela.escritaDeFora(Guardas.Op.CARGA_CHUNK); // Hoshiestar (revisao final do passo 9, I1): thread de fora anota a hora
             return false; // fora da fase: nem a leitura extra do mapa
         }
         boolean presente = r == null && cps.loadedChunkHashMap_KC != null && cps.loadedChunkHashMap_KC.rawThermos().get(x, z) != null;

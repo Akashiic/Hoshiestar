@@ -16,14 +16,15 @@ import b_roteiro_paralelo as r  # noqa: E402
 import p7_sites as sites  # noqa: E402
 
 P = S + "/degrauB/p7"
-COPIA = P + "/copia"
+# A copia de teste fica em P/copia, ou onde P7_COPIA mandar (o teste de 24 h usa uma propria, para nao brigar com a dos boots curtos).
+COPIA = os.environ.get("P7_COPIA", P + "/copia")
 # Onde ficam as SAIDAS (remover.txt, consoles, mundos novos, logs de bots). Por padrao P (como no passo 7); para um
 # trabalho novo (7b) defina P7_SAIDA e o material do passo 7 nao e tocado. A copia e as bases de entrada ficam em P.
 SAIDA = os.environ.get("P7_SAIDA", P)
 os.makedirs(SAIDA, exist_ok=True)
 VIEW = 4          # distancia de visao dos testes (spigot.yml e server.properties recebem este MESMO valor)
 BOT = os.environ.get("HOSHIE_BOT", "/home/user/Hoshiestar/tools/bot_anda.py")
-JAR = S + "/degrauB/p6c/jar-p6c.jar"
+JAR = os.environ.get("HOSHIE_JAR", S + "/degrauB/p6c/jar-p6c.jar")
 
 
 class A:
@@ -125,17 +126,20 @@ def conferir_visao_jogo(copia, view, limite=150):
     return ok
 
 
-def preparar_copia(base_mundo, texto_yml, view=VIEW):
-    """Restaura o mundo base na copia, tira os arquivos de jogador, escreve hoshiestar.yml e a distancia de visao."""
+def preparar_copia(base_mundo, texto_yml, view=VIEW, apagar_playerdata=True):
+    """Restaura o mundo base na copia, escreve hoshiestar.yml e a distancia de visao. Por padrao tira os arquivos de
+    jogador (boot a partir de uma base: os bots entram limpos). Para RELIGAR a partir de um mundo guardado e ainda contar
+    os itens que foram para o inventario dos bots, passe apagar_playerdata=False (revisao do 7b, M3)."""
     if r.algum_servidor():
         sys.exit("ERRO: ha servidor de teste ligado: nao mexo na copia (um por vez)")
     if not os.path.isfile(os.path.join(base_mundo, "level.dat")):
         sys.exit("ERRO: %s nao tem level.dat: nao restauro (a copia nao e apagada)" % base_mundo)
     r.restaurar(COPIA, base_mundo)
-    pd = os.path.join(COPIA, r.MUNDO, "playerdata")
-    if os.path.isdir(pd):
-        for f in os.listdir(pd):
-            os.remove(os.path.join(pd, f))
+    if apagar_playerdata:
+        pd = os.path.join(COPIA, r.MUNDO, "playerdata")
+        if os.path.isdir(pd):
+            for f in os.listdir(pd):
+                os.remove(os.path.join(pd, f))
     open(COPIA + "/hoshiestar.yml", "w").write(texto_yml)
     fixar_visao(COPIA, view)
 
@@ -249,6 +253,10 @@ def estado(copia, espera=4):
     if m:
         (d["delegados"], d["aninhados"], d["fora_de_lugar"], d["portao"], d["portao_monitor"], d["es_chunks"],
          d["adiados_regiao"], d["leituras"]) = [int(x) for x in m.groups()]
+    # revisao da correcao do I1, m-A: a conferencia das fotos dos invariantes dispensada
+    m = re.search(r"fotos dos invariantes: fases sem conferencia (\d+); diferencas descontadas (\d+); escritas de fora \(hora anotada\) (\d+)", txt)
+    if m:
+        d["sem_conferencia"], d["descontadas"], d["escritas_fora"] = [int(x) for x in m.groups()]
     m = re.search(r"lotes sujos na fase (\d+); pulados na reconferencia (\d+); barrados pelo firewall no despacho (\d+)", txt)
     if m:
         d["sujos_fase"], d["pulados"], d["barrados"] = [int(x) for x in m.groups()]

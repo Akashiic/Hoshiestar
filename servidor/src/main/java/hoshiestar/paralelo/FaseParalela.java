@@ -54,6 +54,14 @@ import java.util.concurrent.atomic.AtomicLong;
  * fase (a publicacao da a ordem) e so voltam a ser escritos depois de a barreira passar.</li>
  * <li><b>{@link Guardas#fase} so vale {@code RODANDO} em volta de {@code Barreira.rodar}</b>, e volta a FECHADA num
  * {@code finally}.</li>
+ * <li><b>A foto dos invariantes so acusa o que uma thread de fora nao pode ter causado</b> (Hoshiestar, revisao final do
+ * passo 9, I1 e m1). O portao so segura a ENTRADA de uma escrita de fora: a que esperou nele escreve depois de solto, a que
+ * passou pela guarda antes da fase pode estar no meio da escrita, e nenhuma das duas avisa quando acabou (as guardas so tem
+ * entrada). Por isso toda thread de fora que passa por uma guarda de escrita (com a fase rodando ou nao) deixa a hora em
+ * {@link #escritaDeFora} ANTES de escrever, e a fase com uma dessas horas a menos de {@link #MARGEM_DE_FORA_NS} antes da
+ * foto "antes" (ou depois dela) nao compara as fotos: a diferenca nao vira violacao e conta em
+ * {@link #fasesSemConferencia}. Fase abortada, ou com a regra de parada ja chamada, tambem nao compara. A thread do
+ * servidor, as threads de regiao e as de E/S de chunks nunca deixam hora: uma escrita delas nunca desliga a conferencia.</li>
  * </ol>
  *
  * <h3>Quem escreve cada campo</h3>
@@ -103,6 +111,24 @@ public final class FaseParalela {
     /** Prefixo do nome das threads de E/S de chunks do Forge ({@code ChunkIOProvider.newThread}). */
     public static final String PREFIXO_ES_DE_CHUNKS = "Chunk I/O Executor Thread";
 
+    /**
+     * Hoshiestar (revisao final do passo 9, I1): quanto tempo depois de uma thread de fora passar por uma guarda de escrita
+     * a fase ainda nao compara as fotos dos invariantes. Cobre o caminho entre a guarda e a lista (a primeira ocorrencia
+     * escreve a pilha no log: 17,6 ms medidos; carga de chunk) e a troca de thread do sistema operacional. E tambem o tempo
+     * em que a conferencia fica cega depois de cada escrita de fora (a guarda continua delegando: so a rede de seguranca da
+     * foto fica desligada). Escrita de fora que leva mais que isto entre a guarda e a lista ainda pode virar violacao falsa.
+     */
+    public static final long MARGEM_DE_FORA_NS = 1000000000L;
+
+    /** Hoshiestar: as operacoes que, vindas de thread de fora, o portao seguraria (escrita, carga de chunk, salvamento, adiados). */
+    private static final boolean[] DE_FORA_ESCREVE = new boolean[Guardas.N_OPS];
+
+    static {
+        for (Guardas.Op op : Guardas.Op.values()) {
+            DE_FORA_ESCREVE[op.ordinal()] = Guardas.decidir(op, Guardas.MONTANDO, Guardas.ESTRANHA, -1, -2, false, false) == Guardas.Res.PORTAO;
+        }
+    }
+
     /** A fase que as guardas estaticas usam (o servidor instala uma no boot; os testes instalam a deles). */
     static volatile FaseParalela atual;
     /** O que a ultima parada achou (para o estado). */
@@ -127,6 +153,11 @@ public final class FaseParalela {
         public List<String> invariantes = Collections.emptyList();
         /** A parada do servidor abortou esta fase. */
         public boolean abortada;
+        /**
+         * Hoshiestar (revisao final do passo 9, I1 e m1): por que as fotos dos invariantes nao foram comparadas nesta fase
+         * (escrita de thread de fora perto da fase, ou parada do servidor), ou null (comparadas).
+         */
+        public String semConferencia;
         public int mortos, despejos;
         public long nsBarreira;
 
@@ -182,7 +213,7 @@ public final class FaseParalela {
 
     private Object mundo;
     private Regioes mapa;
-    private Lote[] porRegiao = new Lote[0];
+    private volatile Lote[] porRegiao = new Lote[0]; // Hoshiestar: volatile (revisao final do passo 9, m3: parar le de outra thread)
     private int amostra;
     private boolean todasAsLeituras;
 
@@ -205,6 +236,32 @@ public final class FaseParalela {
     private final AtomicLong cLeiturasConferidas = new AtomicLong();
     private final AtomicLong cAdiadosNaFase = new AtomicLong();
     private final AtomicLong cRegistros = new AtomicLong();
+
+    /**
+     * Hoshiestar (revisao final do passo 9, I1): a hora ({@code System.nanoTime()}) em que uma thread de fora passou pela
+     * ultima vez por uma guarda de escrita, e quantas vezes. Escrita: a hora antes do contador; leitura: o contador antes da
+     * hora (quem ve o contador mudado ve a hora daquela passagem ou uma mais nova).
+     */
+    private volatile long ultimaDeForaNs;
+    private final AtomicLong cEscritasDeFora = new AtomicLong();
+    private final AtomicLong cFasesSemConferencia = new AtomicLong();
+    private final AtomicLong cDiferencasDescontadas = new AtomicLong();
+    /**
+     * Hoshiestar (revisao da correcao do I1, m-C): a criacao desta fase conta como uma escrita de fora
+     * ({@link #contarCriacaoComoEscritaDeFora}). Escrito pela thread do servidor ANTES de a fase ser publicada em
+     * {@link #atual} (a publicacao {@code volatile} da a ordem) e so lido por ela, em {@link #rodar}.
+     */
+    private boolean criacaoComoDeFora;
+
+    /**
+     * Hoshiestar (revisao da correcao do I1, m-A): o aviso de diferenca descontada sai no maximo uma vez por este intervalo
+     * (a primeira na hora). Os testes baixam.
+     */
+    static volatile long intervaloDoAvisoNs = 60L * 1000000000L;
+    /** Hoshiestar (m-A): estado do limite do aviso. So a thread do servidor ({@link #rodar}): sem trava. */
+    private boolean avisouDescontada;
+    private long ultimoAvisoNs;
+    private long descontadasSemAviso;
 
     /**
      * @param threads threads de regiao ({@code paralelo.threads}); a thread do servidor nao pega lote
@@ -332,6 +389,7 @@ public final class FaseParalela {
         }
         porRegiao = tabela; // tabela nova a cada fase; ninguem a escreve depois daqui
         jogo.fecharVezDoOrcamento();
+        final long antesNs = System.nanoTime(); // Hoshiestar: antes da foto (comparada com a hora da ultima escrita de fora)
         jogo.fotografar(antes);
         jogo.marcarVigia(limpos.isEmpty() ? MARCA_VAZIA : new NaBarreira(limpos.size()));
         Fase f;
@@ -355,15 +413,32 @@ public final class FaseParalela {
         r.nsBarreira = f.nsBarreira();
         // Daqui em diante nada pode impedir a volta do resultado: quem chama precisa dos fechos e dos pedidos para a juncao
         // e para a politica (um erro nosso aqui nao pode fazer uma violacao sumir)
+        List<String> descontada = null; // Hoshiestar (revisao da correcao do I1, m-A): o aviso sai fora do try da conferencia
         try {
             jogo.fotografar(depois);
             List<String> dif = Invariantes.comparar(antes, depois);
-            if (!dif.isEmpty() && r.pedidos.isEmpty()) {
+            // Hoshiestar (revisao final do passo 9, I1 e m1): lido DEPOIS da foto "depois"
+            String sem = semConferencia(r.abortada, antesNs);
+            if (sem != null) {
+                r.semConferencia = sem;
+                cFasesSemConferencia.incrementAndGet();
+                if (!dif.isEmpty() && r.pedidos.isEmpty()) {
+                    cDiferencasDescontadas.incrementAndGet();
+                    descontada = dif;
+                }
+            } else if (!dif.isEmpty() && r.pedidos.isEmpty()) {
                 r.invariantes = dif; // com pedido, a mudanca ja conta como a mesma violacao (secao 3 do plano)
             }
         } catch (Throwable t) {
             r.invariantes = Collections.singletonList("a foto dos invariantes depois da barreira falhou (" + t.getClass().getName() + "): conta como quebrado");
             erroNaVolta("[paralelo] erro ao conferir os invariantes depois da barreira (conta como invariante quebrado)", t);
+        }
+        if (descontada != null) {
+            try {
+                avisarDescontada(f.numero, r.semConferencia, descontada);
+            } catch (Throwable t) {
+                // Hoshiestar (m-A): o aviso nunca vira violacao nem impede a volta do resultado
+            }
         }
         for (Andamento a : fechados) {
             try {
@@ -389,6 +464,61 @@ public final class FaseParalela {
      */
     public boolean publicouSemVoltar() {
         return publicou;
+    }
+
+    /**
+     * Hoshiestar (revisao final do passo 9, I1 e m1): por que esta fase nao compara as fotos, ou null. Thread do servidor,
+     * depois da foto "depois". (1) A fase foi abortada, ou a regra de parada ja foi chamada (inclusive depois de a barreira
+     * passar, quando a fase nao chega a ser marcada): o gancho de desligamento mexe nas listas enquanto salva. (2) Uma
+     * thread de fora passou por uma guarda de escrita depois de {@code antesNs - MARGEM_DE_FORA_NS}: a escrita dela pode
+     * ter caido entre as duas fotos.
+     */
+    private String semConferencia(boolean abortada, long antesNs) {
+        if (abortada || paradaPedida) {
+            return "parada do servidor (fase abortada ou regra de parada ja chamada)";
+        }
+        long n = cEscritasDeFora.get();
+        if ((n > 0L || criacaoComoDeFora) && ultimaDeForaNs - antesNs > -MARGEM_DE_FORA_NS) {
+            if (n == 0L) {
+                // Hoshiestar (revisao da correcao do I1, m-C)
+                return "fase criada a menos de " + MARGEM_DE_FORA_NS / 1000000L + " ms (escrita de fora em curso antes de a fase existir nao deixou hora)";
+            }
+            return "escrita de thread de fora a menos de " + MARGEM_DE_FORA_NS / 1000000L + " ms da fase (o portao so segura a entrada)";
+        }
+        return null;
+    }
+
+    /**
+     * Hoshiestar (revisao da correcao do I1, m-C): a fase do servidor nasce no primeiro tick; uma thread de fora que passou por
+     * uma guarda de escrita antes disso nao deixou hora (nao havia fase onde anotar) e pode escrever entre as fotos da primeira
+     * fase. Chamado pela thread do servidor ANTES de publicar a fase em {@link #atual}: a criacao conta como uma escrita de
+     * fora, e as fases que comecam menos de {@link #MARGEM_DE_FORA_NS} depois dela nao comparam as fotos (o mesmo limite de
+     * uma escrita de fora anotada: a que leva mais que isso entre a guarda e a lista continua sendo o m-B).
+     */
+    void contarCriacaoComoEscritaDeFora() {
+        ultimaDeForaNs = System.nanoTime();
+        criacaoComoDeFora = true;
+    }
+
+    /**
+     * Hoshiestar (revisao da correcao do I1, m-A): uma linha de log quando uma fase que nao comparou as fotos tinha diferenca
+     * nelas (violacao falsa evitada ou real nao vista). A primeira sai na hora; depois no maximo uma por
+     * {@link #intervaloDoAvisoNs}, com quantas ficaram sem linha. So a thread do servidor ({@link #rodar}).
+     */
+    private void avisarDescontada(long numero, String motivo, List<String> dif) {
+        long agora = System.nanoTime();
+        if (avisouDescontada && agora - ultimoAvisoNs < intervaloDoAvisoNs) {
+            descontadasSemAviso++;
+            return;
+        }
+        long caladas = descontadasSemAviso;
+        avisouDescontada = true;
+        ultimoAvisoNs = agora;
+        descontadasSemAviso = 0L;
+        jogo.log("[paralelo] fase " + numero + ": as fotos dos invariantes mudaram sem pedido delegado, mas a fase nao as comparou (" + motivo
+                + "); listas que mudaram: " + dif + "; diferencas descontadas desde o boot " + cDiferencasDescontadas.get()
+                + (caladas > 0L ? "; mais " + caladas + " desde o ultimo aviso, sem linha" : "")
+                + " (no maximo 1 aviso por " + intervaloDoAvisoNs / 1000000000L + " s; contadores em 'hoshie paralelo estado')");
     }
 
     /** Fim da juncao (JUNCAO -&gt; FECHADA). Quem chamou {@link #abrir} chama isto num {@code finally}, com ou sem {@link #rodar}. */
@@ -436,8 +566,35 @@ public final class FaseParalela {
         Guardas.Res res = Guardas.decidir(op, Guardas.RODANDO, Guardas.ESTRANHA, -1, -2, false, false);
         if (res == Guardas.Res.PORTAO) {
             esperarNoPortao(op, eu);
+            if (!ehEsDeChunks(eu)) {
+                carimbar(); // Hoshiestar (revisao final do passo 9, I1): depois do portao, antes da escrita
+            }
         }
         return PASSA;
+    }
+
+    /**
+     * Hoshiestar (revisao final do passo 9, I1): chamada pelas guardas de escrita com a fase FORA de {@code RODANDO}
+     * (qualquer thread; com a fase rodando quem anota e {@link #guarda}). Thread de fora (nao e a do servidor, nem de regiao,
+     * nem de E/S de chunks) numa operacao que o portao seguraria: anota a hora, antes da escrita. A fase cuja foto "antes"
+     * vier a menos de {@link #MARGEM_DE_FORA_NS} dela nao compara as fotos. Sem fase instalada (modos sombra) ou na thread do
+     * servidor: so duas leituras {@code volatile}.
+     */
+    public static void escritaDeFora(Guardas.Op op) {
+        FaseParalela f = atual;
+        if (f == null) {
+            return;
+        }
+        Thread eu = Thread.currentThread();
+        if (eu == Guardas.servidor || eu instanceof ThreadRegiao || !DE_FORA_ESCREVE[op.ordinal()] || ehEsDeChunks(eu)) {
+            return;
+        }
+        f.carimbar();
+    }
+
+    private void carimbar() {
+        ultimaDeForaNs = System.nanoTime();
+        cEscritasDeFora.incrementAndGet();
     }
 
     /**
@@ -647,7 +804,7 @@ public final class FaseParalela {
             return suspeitas;
         }
         boolean rodando = b.estado() == Fase.Estado.RODANDO;
-        Lote[] tabela = porRegiao;
+        Lote[] tabela = porRegiao; // volatile (Hoshiestar, m3): a tabela da fase que a parada encontrou
         List<Preso> presos = b.encerrar(resta);
         int semLote = 0;
         for (Preso p : presos) {
@@ -801,5 +958,20 @@ public final class FaseParalela {
 
     public long adiadosNaFase() {
         return cAdiadosNaFase.get();
+    }
+
+    /** Hoshiestar (revisao final do passo 9, I1): passagens de thread de fora por guardas de escrita (com hora anotada). */
+    public long escritasDeFora() {
+        return cEscritasDeFora.get();
+    }
+
+    /** Hoshiestar (revisao final do passo 9, I1 e m1): fases que nao compararam as fotos dos invariantes. */
+    public long fasesSemConferencia() {
+        return cFasesSemConferencia.get();
+    }
+
+    /** Hoshiestar: dessas fases, as em que as fotos eram diferentes (sem pedido): violacao falsa evitada ou real nao vista. */
+    public long diferencasDescontadas() {
+        return cDiferencasDescontadas.get();
     }
 }

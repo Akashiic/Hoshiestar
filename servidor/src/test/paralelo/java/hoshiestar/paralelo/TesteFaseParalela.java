@@ -72,6 +72,11 @@ public final class TesteFaseParalela {
         final AtomicInteger entidades = new AtomicInteger();
         volatile Thread servidor;
         volatile boolean vezLanca, fotoDepoisLanca, tempoLanca;
+        /**
+         * Revisao final do passo 9: chamado em {@link #marcarVigia} (a FaseParalela marca a barreira logo DEPOIS da foto
+         * "antes" e desmarca logo DEPOIS de a barreira voltar, antes da foto "depois"): o teste forca a ordem das threads ai.
+         */
+        volatile java.util.function.Consumer<Object> aoMarcar;
 
         @Override
         public void log(String linha) {
@@ -120,6 +125,10 @@ public final class TesteFaseParalela {
         @Override
         public void marcarVigia(Object marca) {
             marcas.add(marca == null ? "(null)" : marca);
+            java.util.function.Consumer<Object> c = aoMarcar;
+            if (c != null) {
+                c.accept(marca);
+            }
         }
 
         @Override
@@ -302,6 +311,19 @@ public final class TesteFaseParalela {
         aplicados.add(marca + " (direto)");
     }
 
+    /**
+     * Revisao final do passo 9, I1: a guarda de uma escrita de thread de fora, como os patches fazem: com a fase RODANDO, a
+     * guarda ativa (portao); fora dela, o caminho de sempre, que anota a hora ({@code GanchosParalelo.checar}). Depois dela
+     * vem o "corpo do metodo original" (quem chama mexe na lista).
+     */
+    static void guardaDeFora(Guardas.Op op) {
+        if (Guardas.fase == Guardas.RODANDO) {
+            fp.guarda(op, MUNDO, true, x(1), 8, false);
+        } else {
+            FaseParalela.escritaDeFora(op);
+        }
+    }
+
     // ---- montagem
 
     static void novo(int threads, long fatia) {
@@ -453,6 +475,15 @@ public final class TesteFaseParalela {
             caso("monitor do gerenciador de plugins ausente ou trocado: a fase nao abre", 30, TesteFaseParalela::monitorAusente);
             caso("thread de E/S de chunks numa guarda: nao espera, sinal", 30, TesteFaseParalela::esDeChunks);
             caso("invariante da fase quebrado", 30, TesteFaseParalela::invariante);
+            caso("foto: thread de fora solta pelo portao escreve entre a volta da barreira e a foto 'depois' (I1)", 30, TesteFaseParalela::fotoSoltaPeloPortao);
+            caso("foto: thread de fora escreve na janela entre a foto 'antes' e a fase rodar (I1)", 30, TesteFaseParalela::fotoJanelaAntes);
+            caso("foto: escrita de fora ja em curso quando a fase abre (I1)", 30, TesteFaseParalela::fotoEscritaEmCurso);
+            caso("foto: solta pelo portao numa fase, escreve na seguinte (I1)", 30, TesteFaseParalela::fotoSoltaEscreveNaSeguinte);
+            caso("foto: a conferencia continua valendo sem escrita de fora recente (I1)", 60, TesteFaseParalela::fotoConferenciaContinua);
+            caso("foto: fase abortada pela parada nao e violacao (m1)", 30, TesteFaseParalela::fotoFaseAbortada);
+            caso("foto: diferenca descontada da uma linha de aviso, com limite de frequencia (m-A)", 30, TesteFaseParalela::fotoAvisoDescontada);
+            caso("foto: a criacao da fase conta como escrita de fora (m-C)", 30, TesteFaseParalela::fotoCriacaoComoDeFora);
+            caso("foto: parada depois de a barreira passar nao e violacao (m1)", 30, TesteFaseParalela::fotoParadaDepoisDaBarreira);
             caso("lote sujo antes da fase nao e publicado", 30, TesteFaseParalela::sujoAntes);
             caso("tempo dos lotes e espera de teste", 60, TesteFaseParalela::tempoEEspera);
             caso("erro nosso antes de publicar e depois da barreira", 30, TesteFaseParalela::errosNossos);
@@ -1344,6 +1375,337 @@ public final class TesteFaseParalela {
     }
 
     /** Erro nosso antes de publicar (nada foi entregue as threads) e depois da barreira (o resultado volta assim mesmo). */
+    /**
+     * Revisao final do passo 9, I1 (janela a): a thread de fora espera no portao; a barreira passa e a solta; ela escreve
+     * numa lista que a foto le ANTES de a thread do servidor tirar a foto "depois" (o atraso da thread do servidor e montado
+     * no {@code marcarVigia(null)}, que fica exatamente nesse ponto). O plano da a espera no portao como legal: sem violacao.
+     */
+    static void fotoSoltaPeloPortao() throws Throwable {
+        novo(2, FATIA);
+        final CountDownLatch dentro = new CountDownLatch(1), escreveu = new CountDownLatch(1);
+        final AtomicInteger esperou = new AtomicInteger(-1), noPortao = new AtomicInteger(0);
+        List<T> a = tiles(1, 1);
+        a.get(0).acao = new Acao() {
+            @Override
+            public void rodar(T t) {
+                dentro.countDown();
+                if (esperar(() -> fp.barreira().esperandoNoPortao() == 1, 5000L)) {
+                    noPortao.set(1);
+                }
+            }
+        };
+        jogo.aoMarcar = marca -> {
+            if (marca == null && noPortao.get() == 1) {
+                try {
+                    escreveu.await(5, TimeUnit.SECONDS); // a thread do servidor atrasada entre a barreira e a foto "depois"
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        Thread fora = solta("tarefa assincrona de plugin", () -> {
+            aguardar(dentro);
+            long e0 = fp.esperasNoPortao();
+            guardaDeFora(Guardas.Op.ADD_ENTIDADE);
+            esperou.set(fp.esperasNoPortao() != e0 ? 1 : 0);
+            jogo.entidades.incrementAndGet(); // o corpo do metodo original: loadedEntityList.add
+            escreveu.countDown();
+        });
+        tick(Collections.singletonList(lote(a)));
+        fora.join(5000);
+        jogo.aoMarcar = null;
+        v.sim(esperou.get() == 1 && escreveu.getCount() == 0, "(a) a thread de fora esperou no portao e escreveu antes da foto 'depois'");
+        v.sim(ultimo.pedidos.isEmpty() && ultimo.invariantes.isEmpty() && !ultimo.violou(),
+                "(a) escrita solta pelo portao antes da foto 'depois': sem violacao (" + ultimo.invariantes + ")");
+        v.sim(ultimo.semConferencia != null && fp.fasesSemConferencia() == 1L && fp.diferencasDescontadas() == 1L,
+                "(a) a fase nao comparou as fotos e diz por que (" + ultimo.semConferencia + "); contada");
+        fim();
+    }
+
+    /**
+     * Revisao final do passo 9, I1 (janela b): depois da foto "antes" e antes de as guardas ativas ligarem, uma thread de fora
+     * passa pela guarda (caminho de sempre, a fase ainda nao esta RODANDO) e escreve. Montado no {@code marcarVigia} da barreira,
+     * que vem logo depois da foto "antes".
+     */
+    static void fotoJanelaAntes() throws Throwable {
+        novo(2, FATIA);
+        final AtomicInteger viuFase = new AtomicInteger(-1);
+        jogo.aoMarcar = marca -> {
+            if (marca instanceof FaseParalela.NaBarreira) {
+                Thread fora = solta("tarefa assincrona de plugin", () -> {
+                    viuFase.set(Guardas.fase);
+                    guardaDeFora(Guardas.Op.ADD_ENTIDADE);
+                    jogo.entidades.incrementAndGet();
+                });
+                try {
+                    fora.join(5000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        tick(Collections.singletonList(lote(tiles(1, 2))));
+        jogo.aoMarcar = null;
+        v.sim(viuFase.get() != -1 && viuFase.get() != Guardas.RODANDO, "(b) a thread de fora passou pela guarda com a fase ainda fora de RODANDO (" + viuFase.get() + ")");
+        v.sim(ultimo.invariantes.isEmpty() && !ultimo.violou(), "(b) escrita de fora na janela antes de a fase rodar: sem violacao (" + ultimo.invariantes + ")");
+        v.sim(ultimo.semConferencia != null && fp.diferencasDescontadas() == 1L, "(b) a fase nao comparou as fotos (" + ultimo.semConferencia + ")");
+        fim();
+    }
+
+    /**
+     * Revisao final do passo 9, I1 (janela c): a thread de fora passou pela guarda ANTES de a fase abrir e so escreve com a fase
+     * rodando (o portao so segura a entrada).
+     */
+    static void fotoEscritaEmCurso() throws Throwable {
+        novo(2, FATIA);
+        final CountDownLatch passou = new CountDownLatch(1), soltar = new CountDownLatch(1), escreveu = new CountDownLatch(1);
+        Thread fora = solta("tarefa assincrona de plugin", () -> {
+            guardaDeFora(Guardas.Op.TICK_AGENDADO); // fase FECHADA: caminho de sempre
+            passou.countDown();
+            aguardar(soltar); // "no meio do metodo original"
+            jogo.entidades.incrementAndGet();
+            escreveu.countDown();
+        });
+        aguardar(passou);
+        List<T> a = tiles(1, 1);
+        a.get(0).acao = new Acao() {
+            @Override
+            public void rodar(T t) {
+                soltar.countDown();
+                aguardar(escreveu); // a escrita de fora cai no meio da fase
+            }
+        };
+        tick(Collections.singletonList(lote(a)));
+        fora.join(5000);
+        v.sim(escreveu.getCount() == 0 && ultimo.invariantes.isEmpty() && !ultimo.violou(),
+                "(c) escrita de fora que passou pela guarda antes da fase e escreveu com ela rodando: sem violacao (" + ultimo.invariantes + ")");
+        fim();
+    }
+
+    /**
+     * Revisao final do passo 9, I1: a thread de fora espera no portao numa fase, e solta, mas so escreve com a fase SEGUINTE
+     * rodando (o sistema operacional a deixou parada entre o portao e a lista).
+     */
+    static void fotoSoltaEscreveNaSeguinte() throws Throwable {
+        novo(2, FATIA);
+        final CountDownLatch dentro = new CountDownLatch(1), saiu = new CountDownLatch(1), soltar = new CountDownLatch(1), escreveu = new CountDownLatch(1);
+        final AtomicInteger esperou = new AtomicInteger(-1);
+        List<T> a = tiles(1, 1);
+        a.get(0).acao = new Acao() {
+            @Override
+            public void rodar(T t) {
+                dentro.countDown();
+                esperar(() -> fp.barreira().esperandoNoPortao() == 1, 5000L);
+            }
+        };
+        Thread fora = solta("tarefa assincrona de plugin", () -> {
+            aguardar(dentro);
+            long e0 = fp.esperasNoPortao();
+            guardaDeFora(Guardas.Op.ADD_ENTIDADE);
+            esperou.set(fp.esperasNoPortao() != e0 ? 1 : 0);
+            saiu.countDown();
+            aguardar(soltar);
+            jogo.entidades.incrementAndGet();
+            escreveu.countDown();
+        });
+        tick(Collections.singletonList(lote(a)));
+        aguardar(saiu);
+        v.sim(esperou.get() == 1 && ultimo.invariantes.isEmpty() && !ultimo.violou(), "a fase em que ela esperou no portao: sem violacao");
+        a.get(0).acao = new Acao() {
+            @Override
+            public void rodar(T t) {
+                soltar.countDown();
+                aguardar(escreveu);
+            }
+        };
+        tick(Collections.singletonList(lote(a)));
+        fora.join(5000);
+        v.sim(escreveu.getCount() == 0 && ultimo.invariantes.isEmpty() && !ultimo.violou(),
+                "escrita solta pelo portao numa fase e feita na seguinte: sem violacao (" + ultimo.invariantes + ")");
+        fim();
+    }
+
+    /**
+     * Revisao final do passo 9, I1: a dispensa nao pode desligar a conferencia de vez. Quem NAO desliga: a thread do servidor,
+     * uma thread de regiao, uma thread de E/S de chunks, uma escrita de fora mais velha que a margem e uma leitura de fora.
+     * Em todos, o tile que mexe na lista sem guarda continua sendo violacao.
+     */
+    static void fotoConferenciaContinua() throws Throwable {
+        novo(2, FATIA);
+        List<T> a = tiles(1, 1);
+        a.get(0).acao = new Acao() {
+            @Override
+            public void rodar(T t) {
+                FaseParalela.escritaDeFora(Guardas.Op.ADD_ENTIDADE); // thread de regiao: nao anota
+                jogo.entidades.incrementAndGet();
+            }
+        };
+        FaseParalela.escritaDeFora(Guardas.Op.ADD_ENTIDADE); // thread do servidor: nao anota
+        Thread io = solta(FaseParalela.PREFIXO_ES_DE_CHUNKS + "-1", () -> FaseParalela.escritaDeFora(Guardas.Op.CARGA_CHUNK));
+        io.join(5000);
+        Thread leitura = solta("tarefa assincrona de plugin (leitura)", () -> FaseParalela.escritaDeFora(Guardas.Op.LER_BLOCO));
+        leitura.join(5000);
+        tick(Collections.singletonList(lote(a)));
+        v.sim(ultimo.violou() && !ultimo.invariantes.isEmpty() && ultimo.semConferencia == null && fp.escritasDeFora() == 0L,
+                "servidor, regiao, E/S de chunks e leitura de fora nao desligam a conferencia: violacao (" + ultimo.invariantes + ")");
+        Thread velha = solta("tarefa assincrona de plugin", () -> {
+            FaseParalela.escritaDeFora(Guardas.Op.ADD_ENTIDADE);
+            jogo.entidades.incrementAndGet();
+        });
+        velha.join(5000);
+        v.igual(1L, fp.escritasDeFora(), "a escrita de fora anotou a hora");
+        dormir(FaseParalela.MARGEM_DE_FORA_NS / MS + 300);
+        tick(Collections.singletonList(lote(a)));
+        v.sim(ultimo.violou() && !ultimo.invariantes.isEmpty() && ultimo.semConferencia == null,
+                "escrita de fora mais velha que a margem nao desliga a conferencia: violacao (" + ultimo.invariantes + ")");
+        fim();
+    }
+
+    /**
+     * Revisao da correcao do I1, m-A: uma fase que nao comparou as fotos mas tinha diferenca nelas deixa UMA linha de aviso
+     * (motivo e listas que mudaram); as seguintes dentro do intervalo so contam, e o aviso seguinte diz quantas ficaram sem
+     * linha. Fase dispensada SEM diferenca nao avisa.
+     */
+    static void fotoAvisoDescontada() throws Throwable {
+        long intervalo0 = FaseParalela.intervaloDoAvisoNs;
+        try {
+            FaseParalela.intervaloDoAvisoNs = 400L * MS;
+            novo(2, FATIA);
+            final String marca = "as fotos dos invariantes mudaram sem pedido delegado";
+            List<T> a = tiles(1, 1);
+            a.get(0).acao = new Acao() {
+                @Override
+                public void rodar(T t) {
+                    jogo.entidades.incrementAndGet(); // muda a foto sem guarda
+                }
+            };
+            List<T> quieto = tiles(2, 1);
+            Thread fora = solta("tarefa assincrona de plugin", () -> FaseParalela.escritaDeFora(Guardas.Op.ADD_ENTIDADE));
+            fora.join(5000);
+            tick(Collections.singletonList(lote(quieto)));
+            v.sim(ultimo.semConferencia != null && fp.diferencasDescontadas() == 0L && jogo.conta(marca) == 0,
+                    "fase dispensada sem diferenca nas fotos: nenhum aviso (" + jogo.conta(marca) + ")");
+            tick(Collections.singletonList(lote(a)));
+            v.sim(fp.diferencasDescontadas() == 1L && jogo.conta(marca) == 1, "primeira diferenca descontada: uma linha na hora (" + jogo.linhas + ")");
+            String l1 = null;
+            for (String s : jogo.linhas) {
+                if (s.contains(marca)) {
+                    l1 = s;
+                }
+            }
+            v.sim(l1 != null && l1.contains("escrita de thread de fora") && l1.contains("entidades") && l1.contains("descontadas desde o boot 1"),
+                    "o aviso tem o motivo, a lista que mudou e o total (" + l1 + ")");
+            tick(Collections.singletonList(lote(a)));
+            tick(Collections.singletonList(lote(a)));
+            v.sim(fp.diferencasDescontadas() == 3L && jogo.conta(marca) == 1, "mais duas dentro do intervalo: so contam, sem linha (" + jogo.conta(marca) + ")");
+            dormir(500);
+            fora = solta("tarefa assincrona de plugin", () -> FaseParalela.escritaDeFora(Guardas.Op.ADD_ENTIDADE));
+            fora.join(5000);
+            tick(Collections.singletonList(lote(a)));
+            String l2 = null;
+            for (String s : jogo.linhas) {
+                if (s.contains(marca)) {
+                    l2 = s;
+                }
+            }
+            v.sim(fp.diferencasDescontadas() == 4L && jogo.conta(marca) == 2 && l2 != null && l2.contains("mais 2 desde o ultimo aviso"),
+                    "passado o intervalo: uma linha nova, com as que ficaram sem linha (" + l2 + ")");
+            fim();
+        } finally {
+            FaseParalela.intervaloDoAvisoNs = intervalo0;
+        }
+    }
+
+    /**
+     * Revisao da correcao do I1, m-C: a fase do servidor nasce no primeiro tick; uma escrita de fora em curso antes disso nao
+     * deixou hora. {@code contarCriacaoComoEscritaDeFora} (chamado por {@code ParaleloJogo.fase}) faz a criacao valer como uma
+     * escrita de fora: a fase logo depois nao compara; passada a margem, a conferencia volta.
+     */
+    static void fotoCriacaoComoDeFora() throws Throwable {
+        novo(2, FATIA);
+        fp.contarCriacaoComoEscritaDeFora();
+        List<T> a = tiles(1, 1);
+        a.get(0).acao = new Acao() {
+            @Override
+            public void rodar(T t) {
+                jogo.entidades.incrementAndGet(); // a escrita de fora que comecou antes de a fase existir
+            }
+        };
+        tick(Collections.singletonList(lote(a)));
+        v.sim(!ultimo.violou() && ultimo.semConferencia != null && ultimo.semConferencia.contains("fase criada") && fp.escritasDeFora() == 0L
+                && fp.diferencasDescontadas() == 1L, "fase logo depois da criacao: nao compara, motivo proprio, sem inflar escritasDeFora (" + ultimo.semConferencia + ")");
+        dormir(FaseParalela.MARGEM_DE_FORA_NS / MS + 300);
+        tick(Collections.singletonList(lote(a)));
+        v.sim(ultimo.violou() && !ultimo.invariantes.isEmpty() && ultimo.semConferencia == null,
+                "passada a margem da criacao: a conferencia volta (" + ultimo.invariantes + ")");
+        fim();
+    }
+
+    /** Revisao final do passo 9, m1: o gancho de desligamento aborta a fase e mexe nas listas (sem guarda) enquanto o tile lento acaba. */
+    static void fotoFaseAbortada() throws Throwable {
+        novo(2, FATIA);
+        final CountDownLatch dentro = new CountDownLatch(1), ganchoEscreveu = new CountDownLatch(1);
+        List<T> a = tiles(1, 1);
+        a.get(0).acao = new Acao() {
+            @Override
+            public void rodar(T t) {
+                dentro.countDown();
+                aguardar(ganchoEscreveu);
+                dormir(20);
+            }
+        };
+        Thread gancho = solta("gancho de desligamento", () -> {
+            aguardar(dentro);
+            fp.parar(100L * MS);
+            jogo.entidades.decrementAndGet(); // o gancho tirando um jogador do mundo, sem passar por guarda
+            ganchoEscreveu.countDown();
+        });
+        tick(Collections.singletonList(lote(a)));
+        gancho.join(5000);
+        v.sim(ultimo.abortada && ultimo.pedidos.isEmpty() && ultimo.invariantes.isEmpty() && !ultimo.violou(),
+                "fase abortada pela parada: as listas mudadas pelo gancho nao viram violacao (abortada " + ultimo.abortada + ", " + ultimo.invariantes + ")");
+        fimDepoisDaParada();
+    }
+
+    /** Revisao final do passo 9, m1: a regra de parada chega depois de a barreira passar (a fase nao e marcada abortada). */
+    static void fotoParadaDepoisDaBarreira() throws Throwable {
+        novo(2, FATIA);
+        jogo.aoMarcar = marca -> {
+            if (marca == null) {
+                Thread gancho = solta("gancho de desligamento", () -> {
+                    fp.parar(100L * MS);
+                    jogo.entidades.decrementAndGet();
+                });
+                try {
+                    gancho.join(5000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        tick(Collections.singletonList(lote(tiles(1, 1))));
+        jogo.aoMarcar = null;
+        v.sim(!ultimo.abortada && ultimo.invariantes.isEmpty() && !ultimo.violou(),
+                "parada depois da barreira e antes da foto 'depois': sem violacao (" + ultimo.invariantes + ")");
+        fimDepoisDaParada();
+    }
+
+    /** Fim de caso em que a regra de parada ja foi chamada (o prazo e um so: a chamada do fim nao espera as threads de novo). */
+    static void fimDepoisDaParada() {
+        fp.parar(5L * SEG);
+        final Barreira b = fp.barreira();
+        boolean acabaram = esperar(() -> {
+            for (int i = 0; i < b.threads(); i++) {
+                if (b.thread(i).isAlive()) {
+                    return false;
+                }
+            }
+            return true;
+        }, 5000L);
+        v.sim(acabaram, "parada: as threads de regiao acabaram");
+        v.igual(Guardas.FECHADA, Guardas.fase, "no fim do caso a fase das guardas esta FECHADA");
+    }
+
     static void errosNossos() {
         novo(2, FATIA);
         List<T> a = tiles(1, 2);

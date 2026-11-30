@@ -127,6 +127,7 @@ final class ParaleloJogo {
             Parametros p = Paralelo.parametros();
             precarregar();
             f = new FaseParalela(JOGO, p.threads, p.avisoEsperaS * 1000000000L);
+            f.contarCriacaoComoEscritaDeFora(); // Hoshiestar (revisao da correcao do I1, m-C): antes de publicar
             FaseParalela.atual = f;
         }
         return f;

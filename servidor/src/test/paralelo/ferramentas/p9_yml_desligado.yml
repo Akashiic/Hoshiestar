@@ -1,0 +1,27 @@
+autoteste:
+  ligado: false
+chunkmap:
+  ligado: false
+  cache4Seguro: false
+parada:
+  ligado: false
+vigia:
+  ligado: false
+medidor:
+  habilitado: false
+mekanism:
+  modo: desligado
+betterquesting:
+  modo: desligado
+arsmagica:
+  varredura: false
+  diluicao: false
+chromaticraft:
+  ligado: false
+observador:
+  ligado: false
+orcamento:
+  ligado: false
+  modo: medir
+paralelo:
+  ligado: false

@@ -489,6 +489,7 @@ public final class GanchosParalelo {
         if (Congelar.TESTE) {
             Diagnostico.visto(op); // teste: que threads de fora chegam a cada guarda (com a fase aberta ou nao)
         }
+        FaseParalela.escritaDeFora(op); // Hoshiestar (revisao final do passo 9, I1): thread de fora anota a hora antes de escrever
         int f = Guardas.fase;
         if (f == Guardas.FECHADA || f == Guardas.RODANDO) {
             return; // RODANDO: quem decide e a guarda ativa (FaseParalela); este caminho usa o contexto da thread do servidor
@@ -571,6 +572,7 @@ public final class GanchosParalelo {
         if (Guardas.fase != Guardas.FECHADA && e != null) {
             return guarda(Guardas.Op.ADD_ENTIDADE, w, floor(e.posX), floor(e.posZ));
         }
+        FaseParalela.escritaDeFora(Guardas.Op.ADD_ENTIDADE); // Hoshiestar (revisao final do passo 9, I1): a guarda volta cedo com a fase FECHADA
         if (Congelar.TESTE) {
             Diagnostico.visto(Guardas.Op.ADD_ENTIDADE); // teste: tambem com a fase FECHADA, como as outras guardas (revisao do passo 6, m1)
         }
@@ -581,6 +583,7 @@ public final class GanchosParalelo {
         if (Guardas.fase != Guardas.FECHADA && e != null) {
             return guarda(Guardas.Op.TIRAR_ENTIDADE, w, floor(e.posX), floor(e.posZ));
         }
+        FaseParalela.escritaDeFora(Guardas.Op.TIRAR_ENTIDADE); // Hoshiestar (revisao final do passo 9, I1): a guarda volta cedo com a fase FECHADA
         if (Congelar.TESTE) {
             Diagnostico.visto(Guardas.Op.TIRAR_ENTIDADE); // teste: tambem com a fase FECHADA (revisao do passo 6, m1)
         }
@@ -599,6 +602,7 @@ public final class GanchosParalelo {
         if (Guardas.fase != Guardas.FECHADA && te != null) {
             return guarda(Guardas.Op.ADD_TILE, w, te.xCoord, te.zCoord);
         }
+        FaseParalela.escritaDeFora(Guardas.Op.ADD_TILE); // Hoshiestar (revisao final do passo 9, I1): a guarda volta cedo com a fase FECHADA
         if (Congelar.TESTE) {
             Diagnostico.visto(Guardas.Op.ADD_TILE); // teste: tambem com a fase FECHADA (revisao do passo 6, m1)
         }
