@@ -1181,5 +1181,134 @@ class TesteCorrecoesDaRevisaoConcorrencia(unittest.TestCase):
             P8.main([saida])
 
 
+BLOCO5 = os.environ.get("HOSHIE_BLOCO5", "/tmp/claude-0/-home-user-Hoshiestar/86b4be55-47d2-5167-8109-96ebc6889fd2/scratchpad/degrauB/p9/blocos-24h/bloco-05/periodos")
+
+
+def heaps_do_arquivo(caminho):
+    txt = open(caminho).read()
+    antes = txt.split("--- heap_info antes")[1].split("--- heap_info depois")[0]
+    return antes, txt.split("--- heap_info depois")[1]
+
+
+@unittest.skipUnless(os.path.isdir(BLOCO5), "sem os heap_info reais do bloco 5")
+class TesteLeituraDeHeapInvalida(unittest.TestCase):
+    """Hoshiestar: GC locker preso pula o GC do histograma ('pre-dump GC was skipped'); o ponto fica invalido e fora do criterio de vazamento."""
+
+    def test_heap_info_real_bom_e_ruim(self):
+        a, d = heaps_do_arquivo(BLOCO5 + "/memoria-05.txt")
+        self.assertEqual((P8.ler_regioes_jovens(a), P8.ler_regioes_jovens(d)), (24, 6))
+        self.assertTrue(P8.avaliar_leitura_heap(a, d)[0])
+        a, d = heaps_do_arquivo(BLOCO5 + "/memoria-06.txt")
+        self.assertEqual((P8.ler_regioes_jovens(a), P8.ler_regioes_jovens(d)), (177, 184))
+        ok, motivo = P8.avaliar_leitura_heap(a, d)
+        self.assertFalse(ok)
+        self.assertIn("nao cairam", motivo)
+
+    def test_linha_do_console_invalida_mesmo_com_jovens_boas(self):
+        a, d = heaps_do_arquivo(BLOCO5 + "/memoria-05.txt")
+        ok, motivo = P8.avaliar_leitura_heap(a, d, linhas_puladas=1)
+        self.assertFalse(ok)
+        self.assertIn("pre-dump GC was skipped", motivo)
+
+    def test_limites_e_heap_ilegivel(self):
+        h = lambda n: "  region size 16384K, %d young (%dK), 2 survivors (32768K)" % (n, n * 16384)
+        self.assertTrue(P8.avaliar_leitura_heap(h(100), h(32))[0])       # no limite
+        self.assertTrue(P8.avaliar_leitura_heap(h(200), h(100))[0])      # queda de 50%
+        self.assertFalse(P8.avaliar_leitura_heap(h(200), h(101))[0])
+        self.assertTrue(P8.avaliar_leitura_heap(h(10), h(12))[0])        # ja era pequeno
+        self.assertFalse(P8.avaliar_leitura_heap("", "")[0])
+
+    def test_contar_linhas_do_console(self):
+        c = tempfile.mkdtemp(prefix="cl-") + "/console.log"
+        open(c, "w").write("a\n[warning][gc] GC locker is held; pre-dump GC was skipped\n")
+        n, pos = P8.contar_linhas_arquivo(c, P8.PULOU_GC)
+        self.assertEqual(n, 1)
+        open(c, "a").write("b\n[warning][gc] GC locker is held; pre-dump GC was skipped\n")
+        self.assertEqual(P8.contar_linhas_arquivo(c, P8.PULOU_GC, pos)[0], 1)
+        self.assertEqual(P8.contar_linhas_arquivo(c + "x", P8.PULOU_GC, 5), (0, 5))
+
+    def _driver(self, h_ruim_ate):
+        """Driver de mentira: jcmd devolve o heap_info bom/ruim do bloco 5; as `h_ruim_ate` primeiras tentativas sao ruins."""
+        ruim, bom = heaps_do_arquivo(BLOCO5 + "/memoria-06.txt"), heaps_do_arquivo(BLOCO5 + "/memoria-05.txt")
+        d = tempfile.mkdtemp(prefix="p9mem-")
+        os.makedirs(d + "/periodos")
+        dr = P8.Driver.__new__(P8.Driver)
+        dr.saida, dr.cl, dr.espera_histograma_s = d, d + "/console.log", 0
+        dr.pid = lambda: 123
+        dr.alertas = []
+        dr.alerta = dr.alertas.append
+        dumps = []
+        dr.thread_dump = lambda k, rotulo="periodo", pasta="dumps": dumps.append((rotulo, pasta))
+        est = dict(n=0, fase=None)
+        hist = "   1:  10  1000 java.lang.String\nTotal 10 1000\n"
+
+        def jcmd(pid, *args, timeout=0):
+            if args[0] == "GC.class_histogram":
+                est["n"] += 1
+                return 0, hist
+            est["h"] = est.get("h", -1) + 1      # chamadas de heap_info: par (antes, depois) = h // 2
+            par = ruim if est["h"] // 2 < h_ruim_ate else bom
+            return 0, "garbage-first heap   total 8388608K, used 1K [0x0, 0x1)\n" + par[est["h"] % 2]
+        return dr, dumps, jcmd
+
+    def test_memoria_repete_ate_ficar_valida(self):
+        dr, dumps, jcmd = self._driver(2)
+        with mock.patch.object(P8, "jcmd", jcmd):
+            out = dr.memoria(7)
+        self.assertEqual((out["valida"], out["tentativas"]), (True, 3))
+        self.assertEqual([x[1] for x in dumps], ["periodos", "periodos"])
+        self.assertIn("tentativa 1", out["motivo_validade"])
+        self.assertEqual(dr.alertas, [])
+
+    def test_memoria_tres_tentativas_ruins(self):
+        dr, dumps, jcmd = self._driver(99)
+        with mock.patch.object(P8, "jcmd", jcmd):
+            out = dr.memoria(7)
+        self.assertEqual((out["valida"], out["tentativas"]), (False, 3))
+        self.assertEqual(len(dumps), 2)
+        self.assertEqual(len(dr.alertas), 1)
+
+    def test_memoria_linha_do_console_durante_a_leitura(self):
+        dr, dumps, jcmd = self._driver(0)
+        n = {"i": 0}
+
+        def jcmd2(pid, *a, **k):
+            if a[0] == "GC.class_histogram" and n["i"] == 0:
+                n["i"] = 1
+                open(dr.cl, "a").write("[warning][gc] GC locker is held; pre-dump GC was skipped\n")
+            return jcmd(pid, *a, **k)
+        with mock.patch.object(P8, "jcmd", jcmd2):
+            out = dr.memoria(7)
+        self.assertEqual((out["valida"], out["tentativas"]), (True, 2))
+
+    def test_criterio_ignora_pontos_invalidos(self):
+        def serie(vals):
+            return [dict(rotulo="p%d" % i, decorrido_s=i * 1800, memoria=dict(vivos_bytes=v * 2 ** 20, **({} if ok is None else dict(valida=ok))),
+                         disco=dict(console_log=1, mundo=1, logs_copia=1, jfr=1, saida=1, livre_gib=10), estado={}, fotos_invariantes=dict(descontadas=0))
+                    for i, (v, ok) in enumerate(vals)]
+        base = [(1500, None), (1500, True), (1520, True), (1510, True)]
+        s = serie(base + [(4426, False)])
+        self.assertEqual(len([p for p in s if P8.ponto_heap_valido(p)]), 4)
+        self.assertEqual(B.inclinacao_do_heap(s)[1], 4)
+        # criterio de ponta a ponta no resumir
+        self.assertIn("PASSOU", self._linha_vazamento(s))
+        self.assertIn("1 ponto(s) INVALIDO(S) ignorado(s)", self._linha_vazamento(s))
+        s2 = serie([(1500, True), (4426, False), (4430, False)])
+        ln = self._linha_vazamento(s2)
+        self.assertIn("INFORMATIVO", ln)
+        self.assertIn("2 ponto(s) INVALIDO(S)", ln)
+        self.assertNotIn("FALHOU", ln)
+
+    def _linha_vazamento(self, serie):
+        d = tempfile.mkdtemp(prefix="p9res-")
+        os.makedirs(d + "/fotos")
+        P = dict(modo="paralelo", threads=3, duracao_s=3600, religar=False, carga=dict(ligada=False, bases=2, kits=2))
+        json.dump(dict(params=P, fase="fim", jar_sha="x", motivo_fim="tempo cumprido", falhas=[], alertas=[], acum={}, jvm_saiu_apos_stop=True), open(d + "/estado.json", "w"))
+        open(d + "/series.jsonl", "w").write("\n".join(json.dumps(x) for x in serie) + "\n")
+        open(d + "/fotos/fotos.jsonl", "w").write("")
+        txt = P8.resumir(d)
+        return next(l for l in txt.splitlines() if l.startswith("sem vazamento (heap vivo)"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

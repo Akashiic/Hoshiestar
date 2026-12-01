@@ -154,7 +154,7 @@ def lido(pasta):
 
 def inclinacao_do_heap(serie):
     """MiB/h do heap vivo depois de GC, nos pontos do bloco (como o resumo do driver: sem os 2 primeiros se ha 6 ou mais). (inclinacao ou None, pontos)."""
-    pts = [(p["decorrido_s"] / 3600.0, p["memoria"]["vivos_bytes"] / 2 ** 20) for p in serie if (p.get("memoria") or {}).get("vivos_bytes")]
+    pts = [(p["decorrido_s"] / 3600.0, p["memoria"]["vivos_bytes"] / 2 ** 20) for p in serie if P8.ponto_heap_valido(p)]      # Hoshiestar: sem as leituras invalidas
     if len(pts) >= 6:
         pts = pts[2:]
     return P8.inclinacao([x for x, _ in pts], [y for _, y in pts]), len(pts)

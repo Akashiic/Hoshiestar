@@ -163,6 +163,57 @@ def ler_heap_usado_kb(saida_jcmd):
     return int(m.group(2)) if m else None
 
 
+# Hoshiestar: leitura de heap invalida (teste 8, bloco 5). Com o GC locker preso, a JVM pula o GC completo do GC.class_histogram
+# ('pre-dump GC was skipped') e o histograma conta lixo jovem como vivo. Prova: as regioes jovens nao caem depois do histograma.
+PULOU_GC = "pre-dump GC was skipped"
+JOVENS_MAX_DEPOIS = 32        # regioes jovens depois do histograma: ate aqui a leitura e boa
+QUEDA_MIN_JOVENS = 0.5        # ou a queda tem de ser de pelo menos 50%
+TENTATIVAS_HISTOGRAMA = 3
+
+
+def ler_regioes_jovens(saida_jcmd):
+    """'  region size 16384K, 177 young (2899968K), 2 survivors (32768K)' -> 177, ou None."""
+    m = re.search(r"(\d+)\s+young\s+\(\d+K\)", saida_jcmd or "")
+    return int(m.group(1)) if m else None
+
+
+def avaliar_leitura_heap(heap_antes, heap_depois, linhas_puladas=0):
+    """Funcao pura (sem servidor). Devolve (valida, motivo). Invalida se o console ganhou 'pre-dump GC was skipped' durante a leitura, ou se as
+    regioes jovens depois do histograma nao cairam para <= JOVENS_MAX_DEPOIS nem pela metade. Sem 'young' legivel: invalida (nao da para provar)."""
+    if linhas_puladas:
+        return False, "o console ganhou %d linha(s) '%s' durante a leitura" % (linhas_puladas, PULOU_GC)
+    a, d = ler_regioes_jovens(heap_antes), ler_regioes_jovens(heap_depois)
+    if a is None or d is None:
+        return False, "heap_info sem a contagem de regioes jovens (antes %s, depois %s)" % (a, d)
+    if d <= JOVENS_MAX_DEPOIS or d <= a * (1 - QUEDA_MIN_JOVENS):
+        return True, "regioes jovens %d -> %d" % (a, d)
+    return False, "regioes jovens nao cairam (%d -> %d; esperado <= %d ou queda >= %d%%): o GC completo do histograma nao rodou" % (
+        a, d, JOVENS_MAX_DEPOIS, int(QUEDA_MIN_JOVENS * 100))
+
+
+def contar_linhas_arquivo(caminho, trecho, a_partir=0):
+    """Linhas de `caminho` (a partir do byte `a_partir`) com `trecho`. (quantas, tamanho atual). Arquivo ausente: (0, a_partir)."""
+    try:
+        tam = os.path.getsize(caminho)
+        if tam < a_partir:
+            a_partir = 0
+        n = 0
+        with open(caminho, "rb") as f:
+            f.seek(a_partir)
+            for lin in f:
+                if trecho.encode() in lin:
+                    n += 1
+        return n, tam
+    except OSError:
+        return 0, a_partir
+
+
+def ponto_heap_valido(p):
+    """Ponto da serie com heap vivo utilizavel: tem vivos_bytes e nao foi marcado invalido ('valida' ausente = estado antigo = valido)."""
+    m = p.get("memoria") or {}
+    return bool(m.get("vivos_bytes")) and m.get("valida") is not False
+
+
 def ler_histograma(saida_jcmd, topo=20):
     """Saida do GC.class_histogram -> (bytes vivos totais, instancias totais, [(classe, instancias, bytes)] do topo) ou (None, None, [])."""
     m = re.search(r"^Total\s+(\d+)\s+(\d+)\s*$", saida_jcmd, re.M)
@@ -437,6 +488,8 @@ class Jar:
 
 
 class Driver:
+    espera_histograma_s = 10      # Hoshiestar: pausa entre as tentativas do histograma (o teste zera)
+
     def __init__(self, P, saida):
         self.P = P
         self.saida = saida
@@ -979,19 +1032,34 @@ class Driver:
         if pid is None:
             return {}
         out = {}
-        rc, h0 = jcmd(pid, "GC.heap_info")
-        out["heap_usado_antes_kb"] = ler_heap_usado_kb(h0)
-        t0 = time.time()
-        rc, hist = jcmd(pid, "GC.class_histogram", timeout=300)      # GC completo: so conta o que esta vivo
-        out["histograma_s"] = round(time.time() - t0, 1)
-        vivos, inst, topo = ler_histograma(hist)
-        out["vivos_bytes"], out["vivos_instancias"] = vivos, inst
-        out["topo"] = topo[:15]
-        rc, h1 = jcmd(pid, "GC.heap_info")
-        out["heap_usado_depois_kb"] = ler_heap_usado_kb(h1)
-        open("%s/periodos/memoria-%02d.txt" % (self.saida, k), "w").write(
-            "vivos_bytes=%s instancias=%s\n%s\n--- heap_info antes\n%s\n--- heap_info depois\n%s\n" % (
-                vivos, inst, "\n".join("%12d %12d %s" % (b, n, c) for c, n, b in topo), h0, h1))
+        motivos = []
+        for tent in range(1, TENTATIVAS_HISTOGRAMA + 1):
+            if tent > 1:
+                self.thread_dump(k, "histograma%d" % (tent - 1), pasta="periodos")      # Hoshiestar: o GC locker preso pede dump de threads
+                time.sleep(self.espera_histograma_s)
+            pulos0, pos0 = contar_linhas_arquivo(self.cl, PULOU_GC)
+            rc, h0 = jcmd(pid, "GC.heap_info")
+            out["heap_usado_antes_kb"] = ler_heap_usado_kb(h0)
+            t0 = time.time()
+            rc, hist = jcmd(pid, "GC.class_histogram", timeout=300)      # GC completo: so conta o que esta vivo
+            out["histograma_s"] = round(time.time() - t0, 1)
+            vivos, inst, topo = ler_histograma(hist)
+            out["vivos_bytes"], out["vivos_instancias"] = vivos, inst
+            out["topo"] = topo[:15]
+            rc, h1 = jcmd(pid, "GC.heap_info")
+            out["heap_usado_depois_kb"] = ler_heap_usado_kb(h1)
+            novas, _ = contar_linhas_arquivo(self.cl, PULOU_GC, pos0)
+            valida, motivo = avaliar_leitura_heap(h0, h1, novas)
+            motivos.append("tentativa %d: %s" % (tent, motivo))
+            open("%s/periodos/memoria-%02d.txt" % (self.saida, k), "w" if tent == 1 else "a").write(
+                "%svalida=%s tentativa=%d motivo=%s\nvivos_bytes=%s instancias=%s\n%s\n--- heap_info antes\n%s\n--- heap_info depois\n%s\n" % (
+                    "" if tent == 1 else "\n=== repeticao ===\n", valida, tent, motivo, vivos, inst,
+                    "\n".join("%12d %12d %s" % (b_, n, c) for c, n, b_ in topo), h0, h1))
+            if valida:
+                break
+        out["valida"], out["tentativas"], out["motivo_validade"] = valida, tent, "; ".join(motivos)
+        if not valida:
+            self.alerta("memoria %02d: leitura de heap INVALIDA depois de %d tentativas (%s); o ponto fica fora do criterio de vazamento" % (k, tent, motivo))
         try:
             st = open("/proc/%d/status" % pid).read()
             out["rss_kb"] = int(re.search(r"VmRSS:\s+(\d+)", st).group(1))
@@ -1001,12 +1069,12 @@ class Driver:
             pass
         return out
 
-    def thread_dump(self, k, rotulo="periodo"):
+    def thread_dump(self, k, rotulo="periodo", pasta="dumps"):
         pid = self.pid()
         if pid is None:
             return {}
         rc, txt = jcmd(pid, "Thread.print", timeout=180)
-        arq = "%s/dumps/threads-%s-%02d.txt.gz" % (self.saida, rotulo, k)
+        arq = "%s/%s/threads-%s-%02d.txt.gz" % (self.saida, pasta, rotulo, k)
         with gzip.open(arq, "wt") as g:
             g.write(txt)
         return dict(rc=rc, threads=len(re.findall(r'^"', txt, re.M)), deadlock=bool(re.search(r"Found one Java-level deadlock|Found \d+ deadlock", txt)),
@@ -1665,17 +1733,19 @@ def resumir_ex(saida):
         item("fotos sem conferencia (registro)", None, "por periodo (sem conferencia / escritas de fora): %s" % (
             ["%s %s/%s" % (r_, f.get("sem_conferencia"), f.get("escritas_fora")) for r_, f in fts]))
     # vazamento
-    pts = [(p["decorrido_s"] / 3600.0, p["memoria"]["vivos_bytes"] / 2 ** 20) for p in serie if (p.get("memoria") or {}).get("vivos_bytes")]
+    pts = [(p["decorrido_s"] / 3600.0, p["memoria"]["vivos_bytes"] / 2 ** 20) for p in serie if ponto_heap_valido(p)]
+    ignorados = len([p for p in serie if (p.get("memoria") or {}).get("vivos_bytes") and not ponto_heap_valido(p)])
+    nota = "; %d ponto(s) INVALIDO(S) ignorado(s) (GC completo do histograma pulado: %s)" % (ignorados, [p["rotulo"] for p in serie if (p.get("memoria") or {}).get("vivos_bytes") and not ponto_heap_valido(p)]) if ignorados else ""
     if len(pts) >= 6:
         pts = pts[2:]        # aquecimento: o heap vivo sobe nas primeiras horas (caches, chunks) e nao e vazamento
     if len(pts) >= 3:
         sl = inclinacao([x for x, _ in pts], [y for _, y in pts])
         prim, ult = sum(y for _, y in pts[:2]) / 2, sum(y for _, y in pts[-2:]) / 2
         sus = sl is not None and sl > 20 and ult > prim * 1.25
-        item("sem vazamento (heap vivo)", not sus, "vivos depois de GC: primeiros %.0f MiB, ultimos %.0f MiB, inclinacao %.1f MiB/h (suspeito se > 20 MiB/h E +25%%); %d pontos" % (
-            prim, ult, sl if sl is not None else float("nan"), len(pts)))
+        item("sem vazamento (heap vivo)", not sus, "vivos depois de GC: primeiros %.0f MiB, ultimos %.0f MiB, inclinacao %.1f MiB/h (suspeito se > 20 MiB/h E +25%%); %d pontos%s" % (
+            prim, ult, sl if sl is not None else float("nan"), len(pts), nota))
     else:
-        item("sem vazamento (heap vivo)", None, "pontos insuficientes (%d); serie: %s" % (len(pts), [round(y) for _, y in pts]))
+        item("sem vazamento (heap vivo)", None, "pontos validos insuficientes (%d); serie: %s%s" % (len(pts), [round(y) for _, y in pts], nota))
     thr = [(p["decorrido_s"] / 3600.0, p["memoria"].get("threads_jvm")) for p in serie if (p.get("memoria") or {}).get("threads_jvm")]
     fds = [p["memoria"].get("fds") for p in serie if (p.get("memoria") or {}).get("fds")]
     item("threads e fds estaveis", None, "threads da JVM por periodo %s; fds %s" % ([t for _, t in thr], fds))
