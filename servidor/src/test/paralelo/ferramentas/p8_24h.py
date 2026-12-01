@@ -26,6 +26,12 @@ O que faz (tudo em <saida>/):
 Arquivos de controle: estado.json (onde esta; escrito com os.replace), progresso.txt (batimento a cada 30 s, com a hora),
 progresso.log (eventos), driver.lock (flock: um driver por pasta), PARAR (crie este arquivo para parar com 'stop' e fechar).
 
+MODO BLOCO (decisao 53; --bloco-de <saida do bloco anterior>): o teste de 24 h vira soma de blocos no MESMO mundo (o container e reiniciado pelo
+ambiente). Neste modo o driver NUNCA restaura a base nem monta a carga (erro fatal antes de tocar o mundo): o mundo ja esta na copia (o p9_blocos.py
+o restaura de um snapshot), a carga vem do carga-plano.json do bloco anterior, a foto t0 e comparada com a contagem do mundo parado do bloco anterior
+('continuidade entre blocos'), o fim nao religa (a t0 do proximo bloco confere; --religar-no-fim religa) e guarda o mundo parado em <saida>/snap/world-test.
+Servidor morto na retomada = bloco 'cortado' (o mundo e descartado; sem religar). Veja p9_blocos.py.
+
 Todo numero e indicacao de carga sintetica, nao producao. Nunca imprime valor de config da copia."""
 import argparse
 import fcntl
@@ -210,6 +216,100 @@ def inclinacao(xs, ys):
     return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den
 
 
+def ler_jsonl(caminho):
+    if not os.path.isfile(caminho):
+        return []
+    return [json.loads(l) for l in open(caminho) if l.strip()]
+
+
+def contagem_do_mundo_parado(est):
+    """(contagem, origem) do mundo parado de um bloco ANTERIOR: `contagem_mundo_parado` (blocos novos: e o que foi guardado no snapshot), senao
+    `contagem_religado` (fechamento antigo: o mundo que ficou na copia foi o religado), senao `contagem_final_completa`. (None, None) se nao ha."""
+    for k in ("contagem_mundo_parado", "contagem_religado", "contagem_final_completa"):
+        if est.get(k):
+            return est[k], k
+    return None, None
+
+
+def livro_de_referencia(fotos, origem):
+    """Livro-caixa do Mekanism da ultima foto do bloco anterior. Com `contagem_mundo_parado` o mundo e o do snapshot (a foto 'religar', se houver,
+    e POSTERIOR a ele e nao conta); no fechamento antigo o mundo que ficou e o religado e a foto dele conta. (livro, rotulo) ou (None, None)."""
+    for f in reversed(fotos):
+        if origem == "contagem_mundo_parado" and f.get("rot") == "religar":
+            continue
+        if f.get("livro") is not None:
+            return f["livro"], f.get("rot")
+    return None, None
+
+
+def comparar_continuidade(ref, foto, livro_ref, com_carga):
+    """A foto t0 do bloco contra a contagem do mundo parado do bloco anterior (`ref`, de contar_mundo + contar_carga). [(nome, ok, detalhe)]:
+    itens em tiles e chao dos sitios iguais; controle (carvao so cai, minerio+lingote igual, o resto igual); carga (mesma regra) e tiles da carga
+    iguais; livro-caixa igual. Leitura que falta (None) = FALHOU: sem conferir nao ha como dizer que passou."""
+    out = []
+
+    def igual(nome, k):
+        a, b = (ref or {}).get(k), (foto or {}).get(k)
+        out.append((nome, a is not None and b is not None and a == b, "mundo parado %s, t0 %s" % (a, b)))
+
+    def regra(nome, k):
+        a, b = (ref or {}).get(k), (foto or {}).get(k)
+        if a is None or b is None:
+            out.append((nome, False, "falta a contagem (mundo parado %s, t0 %s)" % (a is not None, b is not None)))
+            return
+        c = CG.comparar_mapas(a, b)
+        out.append((nome, CG.conserva(c), "minerio+lingote %+d (tem de ser 0), carvao %+d (so pode cair), outros %s" % (c["par"], c["carvao"], c["resto"] or "nenhum")))
+    igual("itens em tiles dos sitios", "sitios_tiles")
+    igual("chao dos sitios", "sitios_chao")
+    regra("controle itens", "ctl_mapa")
+    if com_carga:
+        regra("carga itens", "carga_mapa")
+        igual("carga tiles", "carga_tiles")
+    out.append(("livro-caixa do Mekanism", livro_ref is not None and (foto or {}).get("livro") is not None and livro_ref == foto["livro"],
+                "mundo parado %s, t0 %s" % (livro_ref, (foto or {}).get("livro"))))
+    return out
+
+
+def carga_do_bloco_anterior(plano, carga_anterior):
+    """`est['carga']` de um bloco: o carga-plano.json do bloco anterior (bases, kits, ids, esperado) com a carga ja montada no mundo. `regioes` e
+    `montagem` vem do estado do bloco anterior se la existirem (o plano e escrito antes de a carga ser montada e nao as tem)."""
+    c = dict(plano)
+    for k in ("regioes", "montagem"):
+        if (carga_anterior or {}).get(k) is not None:
+            c[k] = carga_anterior[k]
+    c["montada"] = True
+    c["feitas"] = [b["nome"] for b in c.get("bases", [])]
+    c["bots_ok"] = None
+    return c
+
+
+def classificar_bloco(est, ok_geral):
+    """(estado, motivo) de um bloco: 'cortado' (servidor morto na retomada/container reiniciado: o mundo nao serve de ponto de partida; o pedido do operador (PARAR) com 'stop' limpo
+    e snapshot guardado e 'limpo' com horas parciais),
+    'falhou' (foi ate o fim, ou parou limpo por disco/log, mas um criterio ou o 'stop' falhou: o coordenador julga) ou 'limpo'
+    (tempo cumprido, JVM saiu com 'stop', snapshot guardado e nenhum criterio falhou)."""
+    if est.get("cortado_motivo"):
+        return "cortado", est["cortado_motivo"]
+    if est.get("queda_jvm"):
+        # a JVM morreu com o driver VIVO (o container nao reiniciou): e queda real do servidor, o que o teste existe para pegar. Nunca "cortado".
+        return "falhou", "a JVM do servidor morreu com o driver vivo (queda real; veja crash/ e console-principal.log.gz)"
+    motivo = est.get("motivo_fim") or ""
+    operador = motivo.startswith("pedido do operador")
+    if motivo == "servidor morreu":
+        return "cortado", motivo
+    if motivo != "tempo cumprido" and not operador:
+        return "falhou", "parou antes do fim pedido: %s" % motivo
+    if est.get("jvm_saiu_apos_stop") is not True:
+        return "falhou", "a JVM nao saiu com 'stop'"
+    if not est.get("snapshot_ok"):
+        return "falhou", "sem snapshot completo do mundo parado"
+    if not ok_geral or est.get("falhas"):
+        return "falhou", "criterio ou falha registrada"
+    if operador:
+        return "limpo", "%s: 'stop' limpo e snapshot guardado; bloco mais curto que o pedido (as horas gravadas valem)" % motivo
+    return "limpo", "tempo cumprido"
+
+
 def texto_yml(P):
     """hoshiestar.yml da copia. "desligado" = SEM o bloco paralelo (como o p7_boot.py; 'modo: desligado' dentro do bloco e RECUSADO pelo jogo:
     aprendido no ensaio do p8)."""
@@ -304,7 +404,7 @@ def jcmd(pid, *args, timeout=180):
 
 
 def escrever_atomico(caminho, texto):
-    tmp = caminho + ".tmp%d" % os.getpid()
+    tmp = "%s.tmp%d.%d" % (caminho, os.getpid(), threading.get_ident())      # pid E thread: duas threads do mesmo processo nao dividem o temporario
     with open(tmp, "w") as f:
         f.write(texto)
         f.flush()
@@ -577,11 +677,108 @@ class Driver:
             except OSError:
                 pass
 
+    # -------------------------------------------------------------------------- modo bloco (decisao 53)
+    def em_bloco(self):
+        return bool(self.P.get("bloco_de"))
+
+    def proibir_em_bloco(self, o_que):
+        """Em modo bloco o mundo e continuacao do bloco anterior: restaurar a base ou montar a carga o destruiria. Erro fatal ANTES de tocar o mundo."""
+        if self.em_bloco():
+            self.falha("MODO BLOCO: %s e proibido (o mundo ja tem a carga e e a continuacao do bloco anterior); nao toquei no mundo" % o_que)
+            sys.exit(2)
+
+    def restaurar_base(self, texto):
+        """A UNICA chamada que restaura a base (apaga world-test*). Nunca em modo bloco."""
+        self.proibir_em_bloco("restaurar a base")
+        L.preparar_copia(self.P["base"], texto, view=self.P["visao"])
+
+    def preparar_bloco_offline(self):
+        """Preparo do modo bloco, sem tocar no mundo: confere que ele esta na copia, escreve hoshiestar.yml e fixa a visao (como o preparar_copia faz,
+        sem a restauracao), le a carga do bloco anterior (carga-plano.json) e escreve o carga-plano.json deste bloco."""
+        P, est = self.P, self.est
+        ant = P["bloco_de"]
+        if not os.path.isfile(ant + "/" + NOME_ESTADO):
+            self.falha("modo bloco: %s/%s nao existe (o bloco anterior)" % (ant, NOME_ESTADO))
+            sys.exit(2)
+        if not os.path.isfile(self.copia + "/" + r.MUNDO + "/level.dat"):
+            self.falha("modo bloco: o mundo da copia (%s) nao tem level.dat; o p9_blocos.py restaura o snapshot antes de chamar o driver" % r.MUNDO)
+            sys.exit(2)
+        est["bloco"] = dict(de=ant, estado="preparando")
+        if (P.get("carga") or {}).get("ligada"):
+            try:
+                plano = json.load(open(ant + "/carga-plano.json"))
+                est_ant = json.load(open(ant + "/" + NOME_ESTADO))
+            except (OSError, ValueError) as e:
+                self.falha("modo bloco: nao li o carga-plano.json do bloco anterior: %r" % (e,))
+                sys.exit(2)
+            est["carga"] = carga_do_bloco_anterior(plano, est_ant.get("carga"))
+            if len(est["carga"]["bases"]) != P["carga"]["bases"]:
+                self.alerta("modo bloco: o plano do bloco anterior tem %d base(s) e a opcao pede %d; vale o plano" % (len(est["carga"]["bases"]), P["carga"]["bases"]))
+            shutil.copyfile(ant + "/carga-plano.json", self.saida + "/carga-plano.json")
+            self.log("modo bloco: carga do plano do bloco anterior: %s (ja montada no mundo; nao monto de novo)" % [b["nome"] for b in est["carga"]["bases"]])
+        else:
+            est["carga"] = None
+            self.log("modo bloco: carga sintetica DESLIGADA (--sem-carga ou --carga-bases 0)")
+        open(self.copia + "/hoshiestar.yml", "w").write(texto_yml(P))
+        L.fixar_visao(self.copia, P["visao"])
+        self.salvar()
+
+    def checar_continuidade(self):
+        """Foto t0 deste bloco contra o mundo parado do bloco anterior. Grava est['continuidade']; diferenca = FALHA (criterio 'continuidade entre blocos')."""
+        P, est = self.P, self.est
+        ant = P["bloco_de"]
+        est_ant = json.load(open(ant + "/" + NOME_ESTADO))
+        ref, origem = contagem_do_mundo_parado(est_ant)
+        fotos_ant = ler_jsonl(ant + "/fotos/fotos.jsonl")
+        livro_ref, rot_livro = livro_de_referencia(fotos_ant, origem)
+        t0 = next((f for f in ler_jsonl(self.saida + "/fotos/fotos.jsonl") if f.get("rot") == "t0"), None)
+        com_carga = bool(est.get("carga") and est["carga"].get("montada"))
+        if ref is None or t0 is None:
+            itens = [("continuidade", False, "sem %s" % ("contagem do mundo parado do bloco anterior" if ref is None else "foto t0 deste bloco"))]
+        else:
+            itens = comparar_continuidade(ref, t0, livro_ref, com_carga)
+        ok = all(i[1] for i in itens)
+        est["continuidade"] = dict(ok=ok, referencia=origem, bloco_anterior=ant, livro_de=rot_livro, itens=[[n, o, d] for n, o, d in itens])
+        self.salvar()
+        self.log("CONTINUIDADE com o bloco anterior (%s, contagem '%s'): %s" % (ant, origem, "PASSOU" if ok else "FALHOU"))
+        for n, o, d in itens:
+            self.log("  continuidade: %-28s %s  %s" % (n, "ok" if o else "DIFERENTE", d))
+        if not ok:
+            self.falha("criterio 'continuidade entre blocos': %s" % "; ".join("%s (%s)" % (n, d) for n, o, d in itens if not o))
+        return ok
+
+    def encerrar_cortado(self, motivo):
+        """Bloco cortado: o mundo sera descartado. Marca, escreve o resumo com o motivo e fecha. NAO religa e NAO faz o fechamento com boot."""
+        est = self.est
+        est["cortado_motivo"] = motivo
+        est["motivo_fim"] = est.get("motivo_fim") or "servidor morreu"
+        est["bloco"] = dict(est.get("bloco") or {}, estado="cortado", motivo=motivo)
+        est["fase"] = "fim"
+        est["t_fechou"] = time.time()
+        self.salvar()
+        self.log("BLOCO CORTADO: %s (o mundo deste bloco sera descartado; nao religo e nao faco o fechamento com boot)" % motivo)
+        self.sair_bots()
+        try:
+            self.coletar_evidencias("corte")              # o proximo `ligar` move o console.log e o proximo bloco recalcula o crash_antes
+        except Exception:  # noqa: BLE001
+            self.alerta("a coleta de evidencias do corte deu excecao no ROTEIRO: %s" % traceback.format_exc()[-800:])
+        txt = resumir(self.saida)
+        escrever_atomico(self.saida + "/resumo.txt", txt)
+        print(txt, flush=True)
+
+    def fixar_resultado_do_bloco(self, ok_geral):
+        est = self.est
+        estado, motivo = classificar_bloco(est, ok_geral)
+        est["bloco"] = dict(est.get("bloco") or {}, estado=estado, motivo=motivo, horas_servidor=est.get("horas_servidor_bloco"), snapshot=est.get("snapshot"))
+        self.salvar()
+        self.log("BLOCO %s (%s); horas de servidor %s" % (estado.upper(), motivo, est.get("horas_servidor_bloco")))
+
     # -------------------------------------------------------------------------- carga sintetica (decisao 50)
     def planejar_carga(self):
         """Escolhe as posicoes e monta o plano da carga, OFFLINE, logo depois de o mundo ser restaurado (o mesmo ponto em que o estado da carga e
         zerado: uma marca 'montada' de um mundo anterior nunca sobrevive a uma restauracao). Sem servidor. Sai (rc 2) se nao ha lugar."""
         P, est = self.P, self.est
+        self.proibir_em_bloco("planejar a carga (zeraria a carga ja montada)")
         est["carga"] = None
         c = P.get("carga") or {}
         if not c.get("ligada"):
@@ -649,6 +846,7 @@ class Driver:
         (remontar reabasteceria os baus e mudaria a conta de itens). Uma base cujo chunk nao carregou, ou que colocou menos de 95% dos
         blocos, fica em montagem.nao_colocados_bases (o criterio 'carga montada como planejado' falha)."""
         est = self.est
+        self.proibir_em_bloco("montar a carga")
         c = est.get("carga")
         if not c:
             return True
@@ -933,15 +1131,19 @@ class Driver:
         if livre < P["min_disco_gib"] + 2:
             self.falha("pouco disco livre para comecar: %.1f GiB" % livre)
             sys.exit(2)
-        self.etapa = "restaurando a base e escrevendo a config"
-        texto = texto_yml(P)
-        try:
-            L.preparar_copia(P["base"], texto, view=P["visao"])            # unica chamada que restaura (apaga world-test*)
-        except SystemExit as e:
-            self.falha("preparar_copia saiu: %s" % e)
-            sys.exit(2)
-        self.etapa = "planejando a carga sintetica (offline)"
-        self.planejar_carga()                                              # zera est['carga'] junto com a restauracao do mundo
+        if self.em_bloco():
+            self.etapa = "modo bloco: config, visao e carga do plano (sem restaurar nada)"
+            self.preparar_bloco_offline()
+        else:
+            self.etapa = "restaurando a base e escrevendo a config"
+            texto = texto_yml(P)
+            try:
+                self.restaurar_base(texto)                                 # unica chamada que restaura (apaga world-test*)
+            except SystemExit as e:
+                self.falha("preparar_copia saiu: %s" % e)
+                sys.exit(2)
+            self.etapa = "planejando a carga sintetica (offline)"
+            self.planejar_carga()                                          # zera est['carga'] junto com a restauracao do mundo
         est["fase"] = "subindo"
         est["t_prep"] = time.time()
         crash_antes = sorted(os.listdir(self.copia + "/crash-reports")) if os.path.isdir(self.copia + "/crash-reports") else []
@@ -964,8 +1166,20 @@ class Driver:
             self.alerta("a visao no jogo nao confere com a fixada")
         # regioes elegiveis e lotes, ANTES dos andarilhos (o registro de referencia); com carga: antes e depois de montar a carga
         carga = est.get("carga")
-        ini, d, regs, mot = self.registra_inicio("-antes-da-carga" if carga else "")
-        if carga:
+        if self.em_bloco():
+            # a carga ja esta no mundo: bots parados dela, assenta, e UM registro (o de referencia do bloco)
+            if carga:
+                self.etapa = "carga: bots"
+                carga["bots_ok"] = self.sobe_carga()
+                if not carga["bots_ok"]:
+                    self.alerta("nem todos os bots da carga entraram/foram para o lugar")
+                self.etapa = "carga: assentando"
+                self.pausa(60)
+            ini, d, regs, mot = self.registra_inicio("")
+            self.salvar()
+        else:
+            ini, d, regs, mot = self.registra_inicio("-antes-da-carga" if carga else "")
+        if carga and not self.em_bloco():
             est["inicio_antes_da_carga"] = ini
             d0, regs0 = d, regs
             self.etapa = "carga: bots"
@@ -1053,6 +1267,11 @@ class Driver:
                     self.periodo(k, rot)
                 except Exception:  # noqa: BLE001
                     self.alerta("o periodo %s deu excecao no ROTEIRO (nao no servidor): %s" % (rot, traceback.format_exc()[-1500:]))
+                if k == 0 and self.em_bloco():
+                    try:
+                        self.checar_continuidade()
+                    except Exception:  # noqa: BLE001
+                        self.falha("criterio 'continuidade entre blocos': a conferencia deu excecao no ROTEIRO: %s" % traceback.format_exc()[-800:])
                 est["prox_k"] = k + 1
                 self.salvar()
                 if P.get("teste_sair_apos_foto") is not None and est.get("fotos_feitas") == P["teste_sair_apos_foto"]:
@@ -1076,6 +1295,10 @@ class Driver:
 
     def fechar(self, motivo):
         P, est = self.P, self.est
+        if self.em_bloco() and motivo == "servidor morreu":
+            return self.encerrar_queda()
+        if est.get("fase") == "religando":
+            return self.fechar_religar_interrompido()
         est["fase"] = "parando"
         self.salvar()
         self.log("FECHAMENTO: %s" % motivo)
@@ -1093,6 +1316,10 @@ class Driver:
         self.etapa = "parando: bots e 'stop'"
         self.sair_bots()
         time.sleep(8)
+        if est.get("t0") and not est.get("t_stop_pedido"):      # so na 1a vez: numa retomada do fechamento o tempo com o container fora nao e tempo de servidor
+            est["t_stop_pedido"] = time.time()
+            est["horas_servidor_bloco"] = round((est["t_stop_pedido"] - est["t0"]) / 3600.0, 4)      # do t0 ate o pedido de 'stop'
+            self.salvar()
         ok = r.parar(self.copia, dumps_em=self.saida + "/dumps")
         if not ok:
             self.falha("A JVM NAO SAIU 5 min depois do 'stop' (dois thread dumps em dumps/).")
@@ -1106,43 +1333,113 @@ class Driver:
         est["jvm_saiu_apos_stop"] = jvm_fora
         self.log("JVM fora depois do 'stop': %s" % jvm_fora)
         self.salvar()
-        # console.log do teste, comprimido
-        with open(self.cl, "rb") as f, gzip.open(self.saida + "/console-principal.log.gz", "wb") as g:
-            shutil.copyfileobj(f, g)
-        c, nossas, novo = varrer_log(self.cl, est.get("log_offset", 0))
-        acum = est.setdefault("acum", {k_: 0 for k_ in CHAVES_LOG})
-        for k_, v in c.items():
-            acum[k_] = acum.get(k_, 0) + v
-        est["log_offset"] = novo
-        if nossas:
-            with open(self.saida + "/excecoes-nossas.txt", "a") as f:
-                f.write("== fechamento\n%s\n" % "\n".join(nossas))
-            self.alerta("excecao/erro NOSSO no log do fechamento: %d linha(s)" % c["nossa"])
-        crashes = sorted(os.listdir(self.copia + "/crash-reports")) if os.path.isdir(self.copia + "/crash-reports") else []
-        est["crash_novos_total"] = [x for x in crashes if x not in est.get("crash_antes", [])]
-        if est["crash_novos_total"]:
-            self.alerta("crash-reports novos no teste: %s" % est["crash_novos_total"])
-        self.salvar()
+        self.coletar_evidencias("fechamento")
         # guarda o mundo parado e conta offline
         self.etapa = "guardando e contando o mundo parado"
-        mundo_final = self.saida + "/mundo-final"
+        mundo_final = self.saida + ("/snap/" + r.MUNDO if self.em_bloco() else "/mundo-final")      # modo bloco: uma copia so, e e o snapshot
+        os.makedirs(os.path.dirname(mundo_final), exist_ok=True)
         r.guardar(self.copia, mundo_final)
         est["contagem_final_completa"] = PF.contar_mundo(mundo_final)
         if est.get("carga") and est["carga"].get("montada"):
             est["contagem_final_completa"].update(CG.contar_carga(mundo_final, est["carga"]["bases"]))
         self.log("mundo final guardado e contado: controle itens=%d; itens em tiles nos sitios=%d (chao %d)" % (
             est["contagem_final_completa"]["ctl_itens"], est["contagem_final_completa"]["sitios_tiles"], est["contagem_final_completa"]["sitios_chao"]))
+        if self.em_bloco():
+            est["contagem_mundo_parado"] = est["contagem_final_completa"]
+            est["snapshot"] = self.saida + "/snap"
+            est["snapshot_ok"] = bool(jvm_fora)
+            if jvm_fora:
+                escrever_atomico(self.saida + "/snap/COMPLETO", "mundo parado com 'stop' limpo, copiado e contado\n")
         self.salvar()
         if P["religar"] and jvm_fora and not est.get("falhas_religar"):
             self.religar()
+        self.terminar()
+
+    def terminar(self):
+        """Ultimo passo do fechamento: fase fim, resumo e (em modo bloco) a classificacao do bloco."""
+        est = self.est
         est["fase"] = "fim"
         est["t_fechou"] = time.time()
         self.salvar()
         self.etapa = "resumo"
-        txt = resumir(self.saida)
+        txt, ok_geral = resumir_ex(self.saida)
+        if self.em_bloco():
+            self.fixar_resultado_do_bloco(ok_geral)
+            txt, ok_geral = resumir_ex(self.saida)
         escrever_atomico(self.saida + "/resumo.txt", txt)
         print(txt, flush=True)
         self.log("FIM. Resumo em %s/resumo.txt" % self.saida)
+
+    def coletar_evidencias(self, onde):
+        """console.log (comprimido), contagem de linhas ruins, crash-reports novos e hs_err: tudo para a pasta do bloco, ANTES de o proximo `ligar`
+        mover ou apagar o console.log e de o proximo bloco recalcular o `crash_antes`. Serve ao fechamento, a queda real da JVM e ao corte."""
+        est = self.est
+        if os.path.isfile(self.cl):
+            with open(self.cl, "rb") as f, gzip.open(self.saida + "/console-principal.log.gz", "wb") as g:
+                shutil.copyfileobj(f, g)
+            c, nossas, novo = varrer_log(self.cl, est.get("log_offset", 0))
+            acum = est.setdefault("acum", {k_: 0 for k_ in CHAVES_LOG})
+            for k_, v in c.items():
+                acum[k_] = acum.get(k_, 0) + v
+            est["log_offset"] = novo
+            if nossas:
+                with open(self.saida + "/excecoes-nossas.txt", "a") as f:
+                    f.write("== %s\n%s\n" % (onde, "\n".join(nossas)))
+                self.alerta("excecao/erro NOSSO no log do %s: %d linha(s)" % (onde, c["nossa"]))
+            for k_ in ("crash", "oom", "deadlock"):
+                if c.get(k_):
+                    self.alerta("log: %s = %d no %s" % (k_, c[k_], onde))
+        cr = self.copia + "/crash-reports"
+        crashes = sorted(os.listdir(cr)) if os.path.isdir(cr) else []
+        est["crash_novos_total"] = [x for x in crashes if x not in est.get("crash_antes", [])]
+        hs = sorted(x for x in os.listdir(self.copia) if x.startswith("hs_err"))
+        est["hs_err_total"] = sorted(set(est.get("hs_err_total") or []) | set(hs))
+        if est["crash_novos_total"] or hs:
+            os.makedirs(self.saida + "/crash", exist_ok=True)
+            for x in est["crash_novos_total"]:
+                try:
+                    shutil.copy2(cr + "/" + x, self.saida + "/crash/" + x)
+                except OSError as e:
+                    self.alerta("nao copiei o crash-report %s: %r" % (x, e))
+            for x in hs:
+                try:
+                    shutil.move(self.copia + "/" + x, self.saida + "/crash/" + x)      # mover: o hs_err nao tem "antes" e contaminaria o bloco seguinte
+                except OSError as e:
+                    self.alerta("nao movi o %s: %r" % (x, e))
+        if est["crash_novos_total"]:
+            self.alerta("crash-reports novos no teste: %s" % est["crash_novos_total"])
+        if hs:
+            self.alerta("hs_err no teste: %s" % hs)
+        self.salvar()
+
+    def encerrar_queda(self):
+        """Modo bloco: a JVM morreu com o driver VIVO (sem 'stop' nosso; o container nao reiniciou). E queda real do servidor: junta o console.log e os
+        crash-reports/hs_err na pasta do bloco, avalia o criterio 'sem crash' e marca o bloco como `falhou` (o executor para para o coordenador julgar).
+        Nao religa, nao guarda snapshot (o mundo de uma JVM derrubada nao serve de ponto de partida) e nao soma horas."""
+        est = self.est
+        est["queda_jvm"] = True
+        est["motivo_fim"] = "servidor morreu"
+        est["jvm_saiu_apos_stop"] = False
+        est["snapshot_ok"] = False
+        est["fase"] = "parando"
+        self.salvar()
+        self.log("QUEDA REAL DA JVM com o driver vivo: junto console.log e crash-reports; bloco FALHOU (nao e corte de container); nao religo e nao guardo snapshot")
+        self.sair_bots()
+        try:
+            self.coletar_evidencias("queda da JVM")
+        except Exception:  # noqa: BLE001
+            self.alerta("a coleta de evidencias da queda deu excecao no ROTEIRO: %s" % traceback.format_exc()[-800:])
+        self.terminar()
+
+    def fechar_religar_interrompido(self):
+        """Fechamento retomado com a fase 'religando': o container reiniciou (ou o driver caiu) DURANTE o religar. O mundo ja foi guardado e contado
+        ANTES do religar e e o valido; refazer o fechamento guardaria por cima dele o mundo de uma JVM derrubada. Nao religa de novo e nao regrava
+        o snapshot. O religar vira falha registrada (o bloco sai `falhou`, com o snapshot de antes do religar intacto, para o coordenador julgar)."""
+        est = self.est
+        self.falha("o religar foi interrompido (container reiniciado ou driver cortado); nao repito o religar e nao regravo o snapshot (o mundo guardado antes do religar segue valendo)")
+        est["religar_parou"] = False
+        self.sair_bots()
+        self.terminar()
 
     def religar(self):
         """Religa UMA vez no MESMO mundo (sem restaurar, sem apagar playerdata), com os bots dos sitios, 1 foto, 'stop' e contagem."""
@@ -1212,6 +1509,26 @@ class Driver:
         P, est = self.P, self.est
         fase = est.get("fase")
         self.log("RETOMANDO: fase %s; fotos feitas %s; proximo periodo %s" % (fase, est.get("fotos_feitas"), est.get("prox_k")))
+        if self.em_bloco() and est.get("queda_jvm") and fase != "fim":
+            self.encerrar_queda()                      # a queda real ja foi decidida; o driver caiu no meio da coleta: refaz so a coleta e o resumo
+            return True
+        if self.em_bloco():
+            # modo bloco: o mundo deste bloco so serve se o servidor segue vivo e o preparo terminou. Servidor morto = bloco CORTADO (resumo com o
+            # motivo; sem religar, sem fechamento com boot: o p9_blocos.py descarta este mundo e recomeca do snapshot).
+            if fase in ("novo", "preparando", "subindo"):
+                if self.pid() is not None:
+                    self.sair_bots()
+                    r.parar(self.copia, dumps_em=self.saida + "/dumps")
+                self.encerrar_cortado("o driver foi cortado no preparo (fase %s); o preparo nao se refaz em modo bloco" % fase)
+                return True
+            if fase == "rodando" and self.pid() is None:
+                est["motivo_fim"] = "servidor morreu"
+                self.falha("na retomada a JVM do servidor nao esta viva (container reiniciado ou servidor morto): bloco cortado")
+                self.encerrar_cortado("servidor morto na retomada (container reiniciado ou JVM morta)")
+                return True
+            if fase in ("parando", "religando") and self.pid() is None and est.get("jvm_saiu_apos_stop") is not True:
+                self.encerrar_cortado("servidor morto na retomada durante o fechamento sem confirmacao do 'stop' (fase %s)" % fase)
+                return True
         if fase in ("novo", "preparando", "subindo"):
             if self.pid() is not None:
                 self.log("retomada no preparo com servidor vivo: paro com 'stop' e refaco o preparo (o teste ainda nao tinha comecado)")
@@ -1235,7 +1552,12 @@ class Driver:
 
 
 def resumir(saida):
-    """Le estado.json, series.jsonl e fotos.jsonl e escreve o veredito de cada criterio do teste 8."""
+    """Texto do resumo (so o texto)."""
+    return resumir_ex(saida)[0]
+
+
+def resumir_ex(saida):
+    """Le estado.json, series.jsonl e fotos.jsonl e escreve o veredito de cada criterio do teste 8. Devolve (texto, todos os criterios passaram)."""
     est = json.load(open(saida + "/estado.json"))
     P = est["params"]
     serie = []
@@ -1250,7 +1572,9 @@ def resumir(saida):
             ok_geral = False
         L_.append("%-34s %s  %s" % (nome, {True: "PASSOU", False: "FALHOU", None: "INFORMATIVO"}[ok], detalhe))
 
-    L_.append("TESTE 8 (24 h) - resumo (carga sintetica: indicacao, nao producao)")
+    bloco = bool(P.get("bloco_de"))
+    L_.append("TESTE 8 (BLOCO de %.2f h, no mesmo mundo do bloco anterior) - resumo (carga sintetica: indicacao, nao producao)" % (P["duracao_s"] / 3600.0) if bloco
+              else "TESTE 8 (24 h) - resumo (carga sintetica: indicacao, nao producao)")
     L_.append("jar sha256: %s; modo %s; threads %s; duracao pedida %s s; periodos feitos: %d" % (
         est.get("jar_sha"), P["modo"], P["threads"], P["duracao_s"], len(serie)))
     if est.get("t0"):
@@ -1263,7 +1587,18 @@ def resumir(saida):
         (est.get("inicio") or {}).get("tiles_lote"), est.get("visao_jogo_ok")))
     L_.append("")
     acum = est.get("acum", {})
-    item("cumpriu a duracao", est.get("motivo_fim") == "tempo cumprido", "motivo: %s" % est.get("motivo_fim"))
+    if bloco:
+        pedido_op = str(est.get("motivo_fim") or "").startswith("pedido do operador")
+        item("cumpriu a duracao do bloco", True if est.get("motivo_fim") == "tempo cumprido" else (None if pedido_op else False), "motivo: %s; duracao pedida para o bloco %.2f h; horas de servidor (t0 ate o pedido de stop) %s" % (
+            est.get("motivo_fim"), P["duracao_s"] / 3600.0, est.get("horas_servidor_bloco")))
+        cont = est.get("continuidade")
+        if cont is None:
+            item("continuidade entre blocos", False, "a foto t0 nao foi conferida contra o mundo parado do bloco anterior")
+        else:
+            item("continuidade entre blocos", bool(cont["ok"]), "contra %s (contagem '%s'): %s" % (
+                cont.get("bloco_anterior"), cont.get("referencia"), "; ".join("%s %s (%s)" % (n, "igual" if o else "DIFERENTE", d) for n, o, d in cont["itens"])))
+    else:
+        item("cumpriu a duracao", est.get("motivo_fim") == "tempo cumprido", "motivo: %s" % est.get("motivo_fim"))
     conf = est.get("conjunto_elegivel")
     if conf is None:
         item("conjunto elegivel", None, "o inicio nao registrou a conferencia (estado de uma versao anterior do driver)")
@@ -1279,10 +1614,13 @@ def resumir(saida):
                  rg["regioes_novas"], rg["com_tile_antes"], rg["com_tile_depois"],
                  ["%s regiao %s %s" % (b["nome"], b["regiao"], ("provado" if b["serie"] else "inferido" if b["serie"] is None else "NAO")) for b in rg["por_base"]]))
     elif P.get("carga", {}).get("ligada"):
-        item("regioes novas da carga em serie", False, "a carga estava ligada e o inicio nao registrou as regioes dela")
+        if bloco:
+            item("regioes novas da carga em serie", None, "modo bloco: as regioes da carga foram registradas no bloco que montou a carga")
+        else:
+            item("regioes novas da carga em serie", False, "a carga estava ligada e o inicio nao registrou as regioes dela")
     item("sem excecao nossa", acum.get("nossa", 0) == 0, "linhas nossas no log: %d (excecoes de terceiros, so informativo: %d)" % (acum.get("nossa", 0), acum.get("excecao", 0)))
     crashes = est.get("crash_novos_total") or []
-    hs = any(p.get("hs_err") for p in serie)
+    hs = any(p.get("hs_err") for p in serie) or bool(est.get("hs_err_total"))
     morreu = any("MORREU" in f for f in est.get("falhas", []))
     item("sem crash", not morreu and not crashes and not hs and acum.get("crash", 0) == 0 and acum.get("oom", 0) == 0,
          "crash-reports novos %s; hs_err %s; linhas de crash no log %d; OOM %d; kills %s" % (crashes, hs, acum.get("crash", 0), acum.get("oom", 0), est.get("kills", [])))
@@ -1352,6 +1690,8 @@ def resumir(saida):
             cf["sitios_tiles"], cr["sitios_tiles"], cf["sitios_chao"], cr["sitios_chao"], cf["ctl_itens"], cr["ctl_itens"], ("; " + cc[1]) if cc else ""))
     elif P["religar"]:
         item("depois de stop e religar", False, "o religar nao produziu contagem")
+    elif bloco:
+        item("depois de stop e religar", None, "modo bloco: sem religar no fim; a continuidade da t0 do bloco seguinte faz a conferencia")
     item("JVM saiu com 'stop'", est.get("jvm_saiu_apos_stop") is True, "religar parou: %s" % est.get("religar_parou"))
     item("bots que cairam", None, "religacoes: %s" % (est.get("reinicios") or "nenhuma"))
     # disco
@@ -1374,7 +1714,11 @@ def resumir(saida):
     L_.extend("  " + a[:300] for a in est.get("falhas", [])[:40])
     L_.append("")
     L_.append("VEREDITO DOS CRITERIOS: %s" % ("TUDO PASSOU (os itens INFORMATIVO nao contam)" if ok_geral and not est.get("falhas") else "HA ITEM QUE FALHOU ou falha registrada: leia acima"))
-    return "\n".join(L_) + "\n"
+    if bloco:
+        estado_b, motivo_b = classificar_bloco(est, ok_geral)
+        L_.append("BLOCO: %s (%s); horas de servidor do bloco: %s; snapshot: %s" % (estado_b.upper(), motivo_b, est.get("horas_servidor_bloco"),
+                                                                                  est.get("snapshot") if est.get("snapshot_ok") else "nao guardado"))
+    return "\n".join(L_) + "\n", ok_geral
 
 
 # ------------------------------------------------------------------------------------------------- main
@@ -1382,11 +1726,12 @@ def resumir(saida):
 
 def montar_parametros(a):
     base = os.path.abspath(a.base) if a.base else None
+    bloco_de = os.path.abspath(a.bloco_de) if a.bloco_de else None
     return dict(jar=os.path.abspath(a.jar), copia=os.path.abspath(a.copia), base=base, origem=os.path.abspath(a.origem) if a.origem else None,
                 semear_de=os.path.abspath(a.semear_de) if a.semear_de else None, raiz=os.path.abspath(a.raiz), memoria=a.memoria,
                 duracao_s=duracao_s(a.duracao), intervalo_s=duracao_s(a.intervalo), modo=a.modo, threads=a.threads, visao=a.visao,
                 andarilhos=a.andarilhos, velocidade=a.velocidade, jfr_max=a.jfr_max, jfr_idade=a.jfr_idade, min_disco_gib=a.min_disco_gib,
-                console_max_gib=a.console_max_gib, religar=not a.sem_religar, religar_s=duracao_s(a.religar_tempo), kill_se_travar=a.kill_se_travar,
+                console_max_gib=a.console_max_gib, religar=(not a.sem_religar) and (bloco_de is None or a.religar_no_fim), bloco_de=bloco_de, religar_s=duracao_s(a.religar_tempo), kill_se_travar=a.kill_se_travar,
                 prop=a.prop, teste_sair_apos_foto=a.teste_sair_apos_foto,
                 carga=dict(ligada=(not a.sem_carga) and a.carga_bases > 0, bases=a.carga_bases, kits=a.carga_kits))
 
@@ -1413,6 +1758,8 @@ def criar_parser():
     ap.add_argument("--min-disco-gib", type=float, default=3.0, help="abaixo disto o driver para com 'stop'")
     ap.add_argument("--console-max-gib", type=float, default=3.0)
     ap.add_argument("--sem-religar", action="store_true")
+    ap.add_argument("--bloco-de", dest="bloco_de", help="MODO BLOCO: pasta de saida do bloco anterior; continua no mundo que esta na copia (nunca restaura a base nem monta a carga)")
+    ap.add_argument("--religar-no-fim", action="store_true", help="em modo bloco o fim nao religa (a t0 do proximo bloco confere); com esta opcao religa")
     ap.add_argument("--religar-tempo", default="3m")
     ap.add_argument("--kill-se-travar", action="store_true", help="so se a JVM ignorar o 'stop' por 5 min (caso (b) do CLAUDE.md, com 2 thread dumps); registrado")
     ap.add_argument("--prop", action="append", default=[], help="propriedade extra da JVM (--prop=-Dx=y)")
@@ -1443,13 +1790,16 @@ def main(argv=None):
             sys.exit("ERRO: %s ja terminou (fase fim). Use outra pasta de saida; nada foi apagado." % saida)
         novo = False
     else:
-        for k in ("jar", "copia", "base"):
+        for k in (("jar", "copia") if a.bloco_de else ("jar", "copia", "base")):      # --base so e obrigatorio fora do modo bloco
             if not getattr(a, k):
                 sys.exit("ERRO: faltou --%s (pasta nova)" % k)
         P = montar_parametros(a)
         if not os.path.isfile(P["jar"]):
             sys.exit("ERRO: jar nao existe: %s" % P["jar"])
-        if not os.path.isfile(os.path.join(P["base"], "level.dat")):
+        if P["bloco_de"]:
+            if not os.path.isfile(P["bloco_de"] + "/" + NOME_ESTADO):
+                sys.exit("ERRO: --bloco-de %s nao tem %s (e a saida do bloco anterior?)" % (P["bloco_de"], NOME_ESTADO))
+        elif not os.path.isfile(os.path.join(P["base"], "level.dat")):
             sys.exit("ERRO: a base %s nao tem level.dat" % P["base"])
         est = dict(versao=1, fase="novo", params=P, criado=time.time(), alertas=[], falhas=[], grupos={})
         novo = True
