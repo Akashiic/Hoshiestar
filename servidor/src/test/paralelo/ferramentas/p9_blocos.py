@@ -175,10 +175,18 @@ def somar_horas(blocos):
     return sum(float(b.get("horas") or 0) for b in blocos if b.get("estado") in ("limpo", "falhou"))
 
 
+def snapshot_de_partida(b):
+    """O snapshot do bloco serve para restaurar: mundo com level.dat E o marcador COMPLETO (gravado so com 'stop' limpo, depois da copia).
+    Excecao: o bloco inicial (snapshot feito a mao, sem COMPLETO). Hoshiestar: snapshot sem COMPLETO pode ter sido copiado com a JVM viva."""
+    snap = b.get("snapshot")
+    return snapshot_completo(snap) and (bool(b.get("inicial")) or os.path.isfile(snap + "/COMPLETO"))
+
+
 def ultimo_bom(blocos):
-    """Ultimo bloco (na ordem) que serve de ponto de partida: limpo, ou com falha ja aceita, e com snapshot."""
+    """Ultimo bloco (na ordem) que serve de ponto de partida: limpo, ou com falha ja aceita, e com snapshot COMPLETO (bloco aceito sem snapshot
+    COMPLETO soma as horas mas nunca vira ponto de partida)."""
     for b in reversed(blocos):
-        if (b.get("estado") == "limpo" or (b.get("estado") == "falhou" and b.get("aceito"))) and b.get("snapshot"):
+        if (b.get("estado") == "limpo" or (b.get("estado") == "falhou" and b.get("aceito"))) and snapshot_de_partida(b):
             return b
     return None
 
@@ -445,7 +453,8 @@ class Executor:
                 raise ErroExecutor("--aceitar-falha %s: nao ha bloco com falha com esse numero" % n)
             if not b.get("aceito"):
                 b["aceito"] = True
-                self.log("bloco %s com falha ACEITO pelo coordenador (as horas somam; o snapshot vale)" % b["nome"])
+                self.log("bloco %s com falha ACEITO pelo coordenador (as horas somam; %s)" % (
+                    b["nome"], "o snapshot vale" if snapshot_de_partida(b) else "SEM snapshot COMPLETO: nao vira ponto de partida"))
         self.salvar()
 
     def argv_driver(self, b, ref):
@@ -502,6 +511,8 @@ class Executor:
         self.salvar()
         self.checar_sem_jvm()
         self.log("%s: restauro %s/%s do snapshot de %s (%s)" % (aberto["nome"], self.A["copia"], r.MUNDO, ref["nome"], ref["snapshot"]))
+        if not snapshot_de_partida(ref):              # Hoshiestar: segunda conferencia, logo antes de apagar o mundo da copia
+            raise ErroExecutor("o snapshot de %s (%s) nao esta COMPLETO; nao restauro" % (ref["nome"], ref["snapshot"]))
         self.ops.restaurar(self.A["copia"], ref["snapshot"])
         self.etapa = "%s: guarda do uptime" % aberto["nome"]
         dur = self.decidir_e_esperar(bloco_s)
@@ -529,7 +540,10 @@ class Executor:
                 break
             self.log("%s: o driver nao esta vivo e o bloco nao fechou (%s): relanco na mesma pasta (retomada), tentativa %d" % (b["nome"], info.get("motivo"), relancados))
             self.ops.lancar(b["pasta"], self.argv_driver(b, dict(pasta=b["de"])))
-        b.update(estado=estado, motivo=info.get("motivo"), horas=info.get("horas"), snapshot=info.get("snapshot") if estado != "cortado" else None,
+        snap = info.get("snapshot") if estado != "cortado" else None
+        if snap and not snapshot_de_partida(dict(snapshot=snap)):
+            snap = None                                  # Hoshiestar: sem COMPLETO (ex.: copiado com a JVM viva) o bloco fica sem snapshot
+        b.update(estado=estado, motivo=info.get("motivo"), horas=info.get("horas"), snapshot=snap,
                  t_fim=self.ops.agora())
         self.etapa = "%s: %s" % (b["nome"], estado)
         self.salvar()

@@ -701,7 +701,7 @@ class TesteFimDoBloco(unittest.TestCase):
             os.rename(os.path.dirname(saida) + "/world-test", saida) if not os.path.isdir(saida) else None
         cont = contagem()
         with mock.patch.object(dr, "pid", return_value=None), mock.patch.object(dr, "periodo"), mock.patch.object(dr, "sair_bots"), \
-                mock.patch.object(P8.r, "parar", return_value=True), mock.patch.object(P8.r, "pids_da", return_value=[] if jvm_saiu else [9]), \
+                mock.patch.object(P8.os, "sync"), mock.patch.object(P8.r, "parar", return_value=True), mock.patch.object(P8.r, "pids_da", return_value=[] if jvm_saiu else [9]), \
                 mock.patch.object(P8.r, "guardar", side_effect=guardar), mock.patch.object(P8.PF, "contar_mundo", return_value=dict(cont)), \
                 mock.patch.object(P8.CG, "contar_carga", return_value=dict(carga_mapa=mapa(), carga_tiles=417)), \
                 mock.patch.object(P8, "resumir_ex", return_value=("resumo\n", True)), mock.patch.object(dr, "religar") as rel, \
@@ -759,7 +759,7 @@ class TesteCorrecoesDaRevisao(unittest.TestCase):
             guardados.append(saida)
             mundo(os.path.dirname(saida))
             os.rename(os.path.dirname(saida) + "/world-test", saida) if not os.path.isdir(saida) else None
-        with mock.patch.object(dr, "pid", return_value=None), mock.patch.object(dr, "sair_bots"), mock.patch.object(P8.r, "parar", return_value=True) as parar, \
+        with mock.patch.object(dr, "pid", return_value=None), mock.patch.object(dr, "sair_bots"), mock.patch.object(P8.os, "sync"), mock.patch.object(P8.r, "parar", return_value=True) as parar, \
                 mock.patch.object(P8.r, "pids_da", return_value=[]), mock.patch.object(P8.r, "guardar", side_effect=guardar) as g, \
                 mock.patch.object(P8.PF, "contar_mundo", return_value=dict(contagem())), \
                 mock.patch.object(P8.CG, "contar_carga", return_value=dict(carga_mapa=mapa(), carga_tiles=417)), \
@@ -792,7 +792,7 @@ class TesteCorrecoesDaRevisao(unittest.TestCase):
         def guardar(copia, saida):
             mundo(os.path.dirname(saida))
             os.rename(os.path.dirname(saida) + "/world-test", saida) if not os.path.isdir(saida) else None
-        with mock.patch.object(dr, "pid", return_value=None), mock.patch.object(dr, "sair_bots"), mock.patch.object(P8.r, "parar", return_value=True), \
+        with mock.patch.object(dr, "pid", return_value=None), mock.patch.object(dr, "sair_bots"), mock.patch.object(P8.os, "sync"), mock.patch.object(P8.r, "parar", return_value=True), \
                 mock.patch.object(P8.r, "pids_da", return_value=[]), mock.patch.object(P8.r, "guardar", side_effect=guardar), \
                 mock.patch.object(P8.PF, "contar_mundo", return_value=dict(contagem())), mock.patch.object(P8, "resumir_ex", return_value=("resumo\n", True)), \
                 mock.patch.object(P8.time, "sleep"), mock.patch("builtins.print"):
@@ -1069,6 +1069,116 @@ class TesteAgregador(unittest.TestCase):
     def test_pasta_que_nao_existe_nao_quebra(self):
         t = B.resumo_final([dict(n=1, nome="bloco-01", pasta="/nao/existe", estado="cortado", horas=None)], None, 24)
         self.assertIn(B.FRASE_FIXA, t)
+
+
+class TesteCorrecoesDaRevisaoConcorrencia(unittest.TestCase):
+    """Achados da revisao de concorrencia do teste 8 em blocos. Cada teste FALHA sem a correcao correspondente."""
+
+    def fecha(self, jvm_saiu=True, resumir=None, ordem=None):
+        dr = novo_driver_bloco(fase="rodando")
+        dr.P["religar"] = False
+        dr.est["bloco"] = dict(de=dr.P["bloco_de"], estado="preparando")         # como o preparar_bloco_offline deixa
+        dr.est.update(t0=time_agora() - 3 * H, motivo_fim="tempo cumprido", prox_k=7, fotos_feitas=7)
+        self.dr = dr
+        ordem = ordem if ordem is not None else []
+        real_atomico = P8.escrever_atomico
+
+        def guardar(copia, saida):
+            ordem.append("guardar")
+            mundo(os.path.dirname(saida))
+
+        def atomico(caminho, texto):
+            if caminho.endswith("/COMPLETO"):
+                ordem.append("COMPLETO")
+            real_atomico(caminho, texto)
+        with mock.patch.object(dr, "pid", return_value=None), mock.patch.object(dr, "periodo"), mock.patch.object(dr, "sair_bots"), \
+                mock.patch.object(P8.os, "sync", side_effect=lambda: ordem.append("sync")), \
+                mock.patch.object(P8.r, "parar", return_value=jvm_saiu), mock.patch.object(P8.r, "pids_da", return_value=[] if jvm_saiu else [9]), \
+                mock.patch.object(P8.r, "guardar", side_effect=guardar), mock.patch.object(P8.PF, "contar_mundo", return_value=dict(contagem())), \
+                mock.patch.object(P8.CG, "contar_carga", return_value=dict(carga_mapa=mapa(), carga_tiles=417)), \
+                mock.patch.object(P8, "resumir_ex", side_effect=resumir or (lambda s: ("resumo\n", True))), \
+                mock.patch.object(P8, "escrever_atomico", side_effect=atomico), \
+                mock.patch.object(P8.time, "sleep"), mock.patch.object(P8, "varrer_log", return_value=(dict.fromkeys(P8.CHAVES_LOG, 0), [], 0)), \
+                mock.patch.object(P8.shutil, "copyfileobj"), mock.patch.object(P8.gzip, "open", mock.mock_open()), mock.patch("builtins.print"):
+            open(dr.cl, "wb").write(b"x")
+            dr.est["carga"] = dict(montada=True, bases=[dict(nome="A")])
+            dr.fechar("tempo cumprido")
+        return dr, ordem
+
+    # ---- importante 1 (driver): JVM que nao saiu = nao copia, nao conta, sem snapshot em estado.json
+    def test_jvm_viva_depois_do_stop_nao_copia_o_mundo_nem_grava_snapshot(self):
+        dr, ordem = self.fecha(jvm_saiu=False)
+        self.assertNotIn("guardar", ordem)                       # nada copiado com a JVM viva
+        self.assertNotIn("COMPLETO", ordem)
+        self.assertIsNone(dr.est["snapshot"])
+        self.assertFalse(dr.est["snapshot_ok"])
+        self.assertFalse(os.path.isdir(dr.saida + "/snap/world-test"))
+        self.assertEqual(dr.est["bloco"]["estado"], "falhou")
+        estado, info = B.classificar_pasta(dr.saida)
+        self.assertEqual((estado, info["snapshot"]), ("falhou", None))      # o executor (velho ou novo) guarda snapshot None
+
+    # ---- importante 1 (executor): bloco com falha aceito com snapshot SEM COMPLETO (pasta do driver antigo) nunca vira ponto de partida
+    def test_falha_aceita_sem_snapshot_completo_nao_e_restaurada(self):
+        ops = FakeOps([0.1 * H], ["sem-fechar", dict(estado="limpo", horas=3.0)])
+        ex, A, snap1 = novo_executor(ops, alvo_h=10)
+        ex.registrar_bloco_inicial()
+        velho = tempfile.mkdtemp(prefix="p9velho-")
+        mundo(velho + "/snap")                                   # como o driver antigo deixava: mundo copiado, sem COMPLETO
+        b = dict(n=2, nome="bloco-02", pasta=velho, estado="falhou", base="bloco-01", horas=3.0, snapshot=velho + "/snap", aceito=True, de="x")
+        ex.est["blocos"].append(b)
+        ex.salvar()
+        self.assertEqual(B.ultimo_bom(ex.est["blocos"])["nome"], "bloco-01")
+        with mock.patch("builtins.print"):
+            ex.iniciar_bloco()
+        self.assertEqual(ops.restaurados, [snap1])
+        # e o executor nao guarda snapshot sem COMPLETO de um bloco que acabou de fechar
+        p3 = ex.est["blocos"][-1]["pasta"]
+        fazer_bloco(p3, "falhou", 3.0, de="x")
+        os.remove(p3 + "/snap/COMPLETO")
+        with mock.patch("builtins.print"):
+            ex.acompanhar(ex.est["blocos"][-1])
+        self.assertIsNone(ex.est["blocos"][-1]["snapshot"])
+        # um bloco limpo com COMPLETO continua servindo; o inicial (feito a mao, sem COMPLETO) tambem
+        self.assertTrue(B.snapshot_de_partida(ex.est["blocos"][0]))
+
+    def test_restauro_confere_o_completo_de_novo_antes_de_apagar_o_mundo(self):
+        ops = FakeOps([0.1 * H], [])
+        ex, A, snap1 = novo_executor(ops, alvo_h=10)
+        ex.registrar_bloco_inicial()
+        with mock.patch.object(B, "ultimo_bom", return_value=dict(nome="bloco-02", pasta="p", snapshot=snap1)), mock.patch("builtins.print"):
+            with self.assertRaises(B.ErroExecutor):
+                ex.iniciar_bloco()
+        self.assertEqual(ops.restaurados, [])
+
+    # ---- importante 2: sync depois que a JVM saiu e antes de copiar; e de novo depois da copia e antes do COMPLETO
+    def test_sync_antes_da_copia_e_antes_do_completo(self):
+        dr, ordem = self.fecha()
+        self.assertEqual(ordem, ["sync", "sync", "guardar", "sync", "COMPLETO"])  # 1o sync: antes do marcador jvm_saiu_apos_stop
+        self.assertTrue(os.path.isfile(dr.saida + "/snap/COMPLETO"))
+
+    # ---- menor A: corte dentro do terminar() (fase 'fim' gravada, resultado do bloco nao): o driver relancado completa, nao recusa
+    def test_corte_no_terminar_e_completado_pelo_driver_relancado(self):
+        class Corte(BaseException):
+            pass
+
+        def morre(s):
+            raise Corte()
+        with self.assertRaises(Corte):
+            self.fecha(resumir=morre)
+        saida = self.dr.saida
+        est = json.load(open(saida + "/estado.json"))
+        self.assertEqual((est["fase"], est["bloco"]["estado"]), ("fim", "preparando"))
+        self.assertEqual(B.classificar_pasta(saida)[0], "incompleto")
+        t_fechou = est["t_fechou"]
+        with mock.patch.object(P8, "resumir_ex", return_value=("resumo\n", True)), mock.patch("builtins.print"):
+            rc = P8.main([saida])
+        self.assertEqual(rc, 0)
+        estado, info = B.classificar_pasta(saida)
+        self.assertEqual((estado, info["horas"], info["snapshot"]), ("limpo", 3.0, saida + "/snap"))
+        self.assertEqual(json.load(open(saida + "/estado.json"))["t_fechou"], t_fechou)
+        # um 'fim' com o resultado do bloco ja gravado continua recusado
+        with self.assertRaises(SystemExit):
+            P8.main([saida])
 
 
 if __name__ == "__main__":

@@ -403,6 +403,9 @@ def jcmd(pid, *args, timeout=180):
         return 127, "jcmd nao rodou: %r" % (e,)
 
 
+ESTADOS_FINAIS_BLOCO = ("limpo", "cortado", "falhou")      # os mesmos do p9_blocos.ESTADOS_FINAIS (copia local: o driver nao importa o executor)
+
+
 def escrever_atomico(caminho, texto):
     tmp = "%s.tmp%d.%d" % (caminho, os.getpid(), threading.get_ident())      # pid E thread: duas threads do mesmo processo nao dividem o temporario
     with open(tmp, "w") as f:
@@ -1330,27 +1333,43 @@ class Driver:
                     subprocess.run(["kill", "-TERM", str(p)])
                 self.pausa(60)
         jvm_fora = not r.pids_da(self.copia)
+        if jvm_fora:
+            os.sync()                                      # Hoshiestar: o mundo gravado pela JVM vai para o disco ANTES do marcador (retomada confia nele)
         est["jvm_saiu_apos_stop"] = jvm_fora
         self.log("JVM fora depois do 'stop': %s" % jvm_fora)
         self.salvar()
         self.coletar_evidencias("fechamento")
-        # guarda o mundo parado e conta offline
-        self.etapa = "guardando e contando o mundo parado"
-        mundo_final = self.saida + ("/snap/" + r.MUNDO if self.em_bloco() else "/mundo-final")      # modo bloco: uma copia so, e e o snapshot
-        os.makedirs(os.path.dirname(mundo_final), exist_ok=True)
-        r.guardar(self.copia, mundo_final)
-        est["contagem_final_completa"] = PF.contar_mundo(mundo_final)
-        if est.get("carga") and est["carga"].get("montada"):
-            est["contagem_final_completa"].update(CG.contar_carga(mundo_final, est["carga"]["bases"]))
-        self.log("mundo final guardado e contado: controle itens=%d; itens em tiles nos sitios=%d (chao %d)" % (
-            est["contagem_final_completa"]["ctl_itens"], est["contagem_final_completa"]["sitios_tiles"], est["contagem_final_completa"]["sitios_chao"]))
-        if self.em_bloco():
-            est["contagem_mundo_parado"] = est["contagem_final_completa"]
-            est["snapshot"] = self.saida + "/snap"
-            est["snapshot_ok"] = bool(jvm_fora)
+        if self.em_bloco() and not jvm_fora:
+            # Hoshiestar: modo bloco com a JVM ainda viva: o mundo esta sendo escrito; NAO copia nem conta. Sem snapshot (mesmo significado em
+            # estado.json que a queda da JVM: snapshot None, snapshot_ok False), para nenhum executor partir dele, nem o que aceita a falha.
+            est["snapshot"] = None
+            est["snapshot_ok"] = False
+            try:
+                os.remove(self.saida + "/snap/COMPLETO")      # marcador velho de um fechamento anterior nao vale para este
+            except FileNotFoundError:
+                pass
+            self.log("a JVM NAO saiu: nao copio nem conto o mundo (seria copiado com a JVM viva); bloco sem snapshot")
+            self.salvar()
+        else:
+            # guarda o mundo parado e conta offline
+            self.etapa = "guardando e contando o mundo parado"
             if jvm_fora:
+                os.sync()                                  # Hoshiestar: o que a JVM gravou ao sair vai para o disco antes de copiar
+            mundo_final = self.saida + ("/snap/" + r.MUNDO if self.em_bloco() else "/mundo-final")      # modo bloco: uma copia so, e e o snapshot
+            os.makedirs(os.path.dirname(mundo_final), exist_ok=True)
+            r.guardar(self.copia, mundo_final)
+            est["contagem_final_completa"] = PF.contar_mundo(mundo_final)
+            if est.get("carga") and est["carga"].get("montada"):
+                est["contagem_final_completa"].update(CG.contar_carga(mundo_final, est["carga"]["bases"]))
+            self.log("mundo final guardado e contado: controle itens=%d; itens em tiles nos sitios=%d (chao %d)" % (
+                est["contagem_final_completa"]["ctl_itens"], est["contagem_final_completa"]["sitios_tiles"], est["contagem_final_completa"]["sitios_chao"]))
+            if self.em_bloco():
+                est["contagem_mundo_parado"] = est["contagem_final_completa"]
+                est["snapshot"] = self.saida + "/snap"
+                est["snapshot_ok"] = True
+                os.sync()                                  # Hoshiestar: a copia inteira no disco antes do COMPLETO (container pode cair seco)
                 escrever_atomico(self.saida + "/snap/COMPLETO", "mundo parado com 'stop' limpo, copiado e contado\n")
-        self.salvar()
+            self.salvar()
         if P["religar"] and jvm_fora and not est.get("falhas_religar"):
             self.religar()
         self.terminar()
@@ -1358,8 +1377,10 @@ class Driver:
     def terminar(self):
         """Ultimo passo do fechamento: fase fim, resumo e (em modo bloco) a classificacao do bloco."""
         est = self.est
+        completando = est.get("fase") == "fim" and est.get("t_fechou")      # Hoshiestar: relancado para completar um terminar() cortado
         est["fase"] = "fim"
-        est["t_fechou"] = time.time()
+        if not completando:
+            est["t_fechou"] = time.time()
         self.salvar()
         self.etapa = "resumo"
         txt, ok_geral = resumir_ex(self.saida)
@@ -1786,10 +1807,17 @@ def main(argv=None):
     if os.path.isfile(caminho):
         est = json.load(open(caminho))
         P = est["params"]
+        completar = False
         if est.get("fase") == "fim":
-            sys.exit("ERRO: %s ja terminou (fase fim). Use outra pasta de saida; nada foi apagado." % saida)
+            # Hoshiestar: modo bloco cortado dentro do terminar() (fase 'fim' gravada, resultado do bloco nao): completa so o resumo e o
+            # resultado do bloco, sem tocar no servidor. Qualquer outro 'fim' continua recusado.
+            if P.get("bloco_de") and (est.get("bloco") or {}).get("estado") not in ESTADOS_FINAIS_BLOCO:
+                completar = True
+            else:
+                sys.exit("ERRO: %s ja terminou (fase fim). Use outra pasta de saida; nada foi apagado." % saida)
         novo = False
     else:
+        completar = False
         for k in (("jar", "copia") if a.bloco_de else ("jar", "copia", "base")):      # --base so e obrigatorio fora do modo bloco
             if not getattr(a, k):
                 sys.exit("ERRO: faltou --%s (pasta nova)" % k)
@@ -1809,6 +1837,16 @@ def main(argv=None):
     bt = threading.Thread(target=d._batedor, daemon=True)
     bt.start()
     d.log("DRIVER %s: pid %d; saida %s; modo %s; duracao %s s; intervalo %s s" % ("NOVO" if novo else "RETOMADO", os.getpid(), saida, P["modo"], P["duracao_s"], P["intervalo_s"]))
+    if completar:
+        d.log("RETOMADA NO FIM: a fase 'fim' foi gravada mas o resultado do bloco nao (driver cortado no resumo); completo o resumo e o resultado, sem tocar no servidor")
+        try:
+            d.terminar()
+        except Exception:  # noqa: BLE001
+            d.falha("EXCECAO NO DRIVER (roteiro, nao servidor) ao completar o fim do bloco: %s" % traceback.format_exc()[-2500:])
+            d._parar_bt.set()
+            return 1
+        d._parar_bt.set()
+        return 0
     try:
         if not novo:
             pronto = d.retomar()
