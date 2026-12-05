@@ -7,7 +7,8 @@
 *.jar
 *.mca
 *.log
-world*/
+# pastas de mundo do servidor, so na raiz (nao pegar stubs de teste em servidor/src/test/**/stubs/net/minecraft/world/)
+/world*/
 libraries/
 # build
 .gradle/
