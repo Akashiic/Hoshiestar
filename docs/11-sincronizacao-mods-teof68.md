@@ -11,7 +11,7 @@ Nada foi apagado: o que saiu foi movido para `mods-REMOVIDOS-HOSHIESTAR/` dentro
 
 | | Antes (pacote do servidor) | Depois (base-68) |
 |---|---|---|
-| Arquivos em `mods/` (jar/zip/litemod) | 227 | 240 |
+| Arquivos em `mods/` (jar/zip/litemod) | 227 | 240 (238 em `mods/` + JourneyMap e o TrackingFix dele, guardados em `mods-REMOVIDOS-HOSHIESTAR/teste-sem-jm/` para o teste da §9) |
 | Mods com versão trocada | | 19 |
 | Mods novos | | 13 |
 | Mods só do servidor (mantidos) | 35 | 35 |
@@ -26,11 +26,11 @@ Contagens da comparação: 173 iguais (mesmo SHA-256), 19 com versão diferente,
 
 ## 2. Versões trocadas (19)
 
-A versão do cliente entrou; a antiga foi para `mods-REMOVIDOS-HOSHIESTAR/`.
+A versão do cliente entrou; a antiga foi para `mods-REMOVIDOS-HOSHIESTAR/` (o GTNHLib 0.11.54 está em `teste-sem-ftb/gtnhlib-0.11.54.jar.reserva`, mesmo SHA-256).
 
 | Mod | Antes | Depois |
 |---|---|---|
-| Ars Magica 2 (AM2.5-LTS) | CR40 | CR-46 |
+| Ars Magica 2 (AM2.5-LTS) | CR40 | CR-46 (mesma string de versão `1.6.7`) |
 | AM2 PlayGround | CR2 | CR3 (mesma string de versão `0.12.1`) |
 | Avaritia | 1.99 | 2.0.1 |
 | CodeChickenCore | 1.4.17 | 1.5.2 |
@@ -50,8 +50,8 @@ A versão do cliente entrou; a antiga foi para `mods-REMOVIDOS-HOSHIESTAR/`.
 | Thaumic Energistics | 1.7.58-GTNH | 1.8.1-GTNH |
 | BaublesExpanded (pasta `1.7.10/`) | 2.2.26-GTNH | 2.3.2-GTNH |
 
-Três pares (am2pg, IndustrialUpgrade, Omni Pipes) têm a mesma string de versão com bytes diferentes:
-o handshake do FML não acusa servidor e cliente diferentes nesses três.
+Quatro pares (AM2.5-LTS, am2pg, IndustrialUpgrade, Omni Pipes) têm a mesma string de versão com bytes
+diferentes: o handshake do FML não acusa servidor e cliente diferentes nesses quatro.
 
 ## 3. Mods novos no servidor (13)
 
@@ -93,7 +93,8 @@ Os 35 são só de servidor: os 20 que têm `@Mod` aceitam qualquer versão do ou
 (`acceptableRemoteVersions="*"`), os outros 15 não têm `@Mod`, e nenhum registra bloco, item ou entidade.
 Lista: os mods `Akashic-*` de correção de servidor, BCLForgeLib, BukkitBridge, EventHelper, FoamFix,
 akashicbigdimlogin, lwjgl3ify, spark e wPatcher (tabela B de `/srv/hoshie/comparacao/classificacao.md`).
-Nenhum foi perguntado ao admin, porque nenhum precisa estar no cliente.
+Nenhum foi perguntado ao admin, porque nenhum precisa estar no cliente. Exceção temporária: o
+`Akashic-JourneyMap-Crucible-TrackingFix` saiu junto com o JourneyMap no teste da §9 e volta com ele.
 
 ## 6. Plugins removidos e segredos trocados (só na cópia de teste)
 
@@ -125,6 +126,9 @@ outro, a correção é recusada (fecha segura) e o servidor segue sem ela. Com a
 | jar inteiro | `Travas.java` (Degrau B, `paralelo`) | Hodgepodge 2.8.10, Et Futurum 2.7.6, AM2.5-LTS CR-46 |
 | classe `am2.AMEventHandler` | `ArsMagica.java` (`SHA_EVENTOS`) | AM2.5-LTS CR-46 |
 
+As travas de classe de BetterQuesting, ChromatiCraft e Mekanism não foram recalculadas; esses mods
+não mudaram de versão (são iguais por SHA-256), então devem seguir batendo (não verificado).
+
 Todos esses recursos estão desligados por padrão, por isso o boot não mostra recusa. Antes de ligar
 qualquer um com a lista nova, refazer o veredito do mod novo (as guardas do Degrau B e o m5 dependem do
 código do Hodgepodge e do Et Futurum) e trocar a trava. Pendência 25.
@@ -134,24 +138,33 @@ código do Hodgepodge e do Et Futurum) e trocar a trava. Pendência 25.
 | Prova | Resultado |
 |---|---|
 | Boot da lista antiga (`base-antiga`, Java 21, 5G) | "Done" em 66 s, `stop` limpo |
-| Boot da lista nova (`base-68`, 240 mods) | "Done"; `stop` limpo (ver §9) |
-| Cliente TEOF-6.8 real (Java 8, xvfb) na lista nova | passa o handshake e entra; **é expulso 1 s depois** pelo JourneyMap (§9) |
-| `servidor/test.sh` | ver `PROGRESSO.md`, registro de entregas |
+| Boot da lista nova com JourneyMap (`base-68`, 5G) | "Done"; no `stop` o salvamento do mundo **aborta** (§9) |
+| Boot da lista nova sem JourneyMap (238 em `mods/`, 5G) | "Done" em 47 s; `stop` limpo, todas as dimensões salvas |
+| Cliente TEOF-6.8 real (Java 8, xvfb), com JourneyMap no servidor | passa o handshake e entra; **é expulso uns 4 s depois** (§9) |
+| Cliente TEOF-6.8 real, sem JourneyMap no servidor | entra, passa a conferência de hash do DragonAPI, fica 3,5 min; `list` mostra 1 jogador online |
+| `servidor/test.sh` (modo rápido, mods da lista antiga) | saída 0, "TODOS OS TESTES PASSARAM" |
+| `servidor/test.sh` (modo rápido, mods da lista nova) | TESTE3 |
 
 ## 9. Problema achado: JourneyMap e o DataFixerUpper
 
-O GTNHLib 0.12.11 (exigido pelos ftb* e por um mod novo que usa `IBlockWithOutlineShape`; com o 0.11.54 o
-boot cai) baixa no boot o `DataFixerUpper-J8 10.0.21`. O JourneyMap 6.0.2 traz dentro do próprio jar uma
+O GTNHLib 0.12.11 (exigido pelos ftb* e pelo Hodgepodge 2.8.10, que usa `IBlockWithOutlineShape`; com o
+0.11.54 o boot cai, então tirar os ftb* não basta para voltar ao 0.11.54) baixa no boot o `DataFixerUpper-J8 10.0.21`. O JourneyMap 6.0.2 traz dentro do próprio jar uma
 cópia mais velha das mesmas classes (`com.mojang.serialization`). No servidor só uma cópia vale; ganha a do
 GTNHLib. Quando o jogador entra, o JourneyMap manda os waypoints globais e chama
 `DataResult.success` do jeito antigo: `IncompatibleClassChangeError`. O barramento de eventos do FML
 repassa o erro, a conexão cai com "A fatal error has occured, this connection is terminated".
 
-Isso acontece também na produção se ela receber o GTNHLib 0.12.11 com o JourneyMap 6.0.2.
-Saídas possíveis (decisão do admin): (a) JourneyMap com a cópia do DFU renomeada dentro do jar dele
-(correção embutida no `server.jar` com trava SHA-256, ou jar novo do autor); (b) desligar no JourneyMap do
-servidor o envio de waypoints globais, se a config permitir (não verificado); (c) tirar o JourneyMap do
-servidor (perde os recursos de servidor dele).
+**Pior: o mesmo erro aborta o salvamento do mundo na parada.** Ao salvar, o `GlobalWaypointData` do
+JourneyMap passa pelo mesmo codec; no `stop` o log mostra "Saving chunks for level 'world-test'/Overworld"
+e logo "Exception stopping the server" com o mesmo `IncompatibleClassChangeError`. Perde-se o que mudou
+desde o último autosave. Não verificado se o autosave periódico também quebra (provável: mesmo caminho).
+
+Isso acontece também na produção se ela receber o GTNHLib 0.12.11 com o JourneyMap 6.0.2 (os jars da
+produção não foram conferidos). Sem o JourneyMap no servidor, o cliente entra e a parada salva tudo (§8).
+Saídas (decisão do admin): (a) JourneyMap com a cópia do DFU renomeada dentro do jar dele (correção
+embutida no `server.jar` com trava SHA-256, ou jar novo do autor); (b) tirar o JourneyMap do servidor
+(perde os recursos de servidor dele; o cliente com JourneyMap entra igual). Desligar só o envio de
+waypoints não resolve, porque o salvamento passa pelo mesmo codec.
 
 ## 10. O que não foi verificado
 
