@@ -4,7 +4,8 @@ Estado deste documento: **primeira entrega** (`docs/09-plano-degrau-b.md`, passo
 funil, nao foi feito: decisao 39a), atualizada para o codigo congelado do passo 9 (fork `faeeae17`: correcao do I1 da revisao
 final e a conferencia das fotos visivel, secao 10.12). A **secao 0** resume o recurso para quem vai liga-lo; as secoes 1 a 10 sao a referencia
 de cada passo; a **secao 11** traz o resultado da onda 1 no modpack. Os testes 6 a 8 do plano (sem regressao, ganho e
-24 h, passo 9) **ainda nao tem resultado nesta doc**. Tudo foi exercitado so em copia de teste, com carga sintetica. Com tudo
+24 h, passo 9) ja rodaram no jar final `e96ae8ad...27c5`: o resultado esta no relatorio do Degrau B
+(`docs/10-relatorio-degrau-b.md` do repositorio do projeto; DIAGNOSTICO D-82 e D-83), e esta doc nao repete os numeros. Tudo foi exercitado so em copia de teste, com carga sintetica. Com tudo
 no padrao (`paralelo.ligado: false`) o servidor se comporta como antes.
 
 Partes: os pre-requisitos sem fase (as chaves do `hoshiestar.yml`, as recusas de boot, o comando `hoshie paralelo` e a
@@ -140,7 +141,13 @@ Depois de uma parada com regiao suspeita, conferir os itens dessas regioes antes
 - Desvios aceitos e menores abertos: secao 10.11 (entre eles o N2, que tem de ser fechado antes de liberar classe que
   segure trava, e o m5, que pede veredito antes de liberar classe que chegue nos metodos com codigo de terceiros antes das
   guardas). A contagem de marcadores por regiao a cada tick (plano, secoes 3 e 12.2) nao existe (decisao 47).
-- Testes 6 a 8 do plano (sem regressao, ganho e 24 h): pendentes nesta versao da doc.
+- Testes 6 a 8 do plano (sem regressao, ganho e 24 h): feitos no jar final; 6 aceito com desvio, 7 com a meta de maquina
+  cumprida e ganho nenhum na carga do modpack, 8 com 24,03 h somadas em blocos no mesmo mundo, cumprido com ressalvas, a
+  confirmar (6,06 h das 24,03 h vem de 2 blocos que a ferramenta marcou "falhou" e o coordenador aceitou: erro de medicao
+  de heap e falso positivo do detector; nenhuma JVM viva por 24 h; depois das 2 primeiras horas nenhuma quantidade medida
+  mudou, entao a conservacao foi vista num mundo quase parado; a sobreposicao de tiles no JFR, pendencia 22g, segue nao
+  demonstrada). Lista completa das ressalvas, detalhes e fontes: secao 6.6 de `docs/10-relatorio-degrau-b.md`
+  (repositorio do projeto).
 
 ### 0.8 O que precisa ser liberado para haver ganho
 
@@ -1191,7 +1198,8 @@ thread de E/S de chunks em guarda nenhuma** nos tres boots (do boot ate o ultimo
   `sombra_ordenada` nao tem a dispensa (m-F). Se alguma thread de fora chega a uma guarda de escrita na producao: nao
   verificado.
 - Diferencial desligado x paralelo e conservacao com a fase rodando: feitos no passo 7 (secao 11). Sem regressao contra o
-  jar anterior, ganho com espera de teste e 24 h: passo 9, pendentes nesta versao da doc.
+  jar anterior, ganho com espera de teste e 24 h: feitos no passo 9; resultado em `docs/10-relatorio-degrau-b.md` (repositorio
+  do projeto).
 
 ### 10.12 Conferencia das fotos: dispensa por hora (correcao do I1; decisao 48)
 
