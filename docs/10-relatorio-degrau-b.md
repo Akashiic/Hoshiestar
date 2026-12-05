@@ -3,7 +3,7 @@
 > **Tema com risco de perder ou duplicar item, energia ou bloco.** Este relatório trata de código que tica blocos do mundo
 > em várias threads ao mesmo tempo. Cada número traz a fonte; o que não tem fonte está marcado "não verificado".
 >
-> 2026-12-02 (final; o teste 8 terminou). Plano: `docs/09-plano-degrau-b.md`. Doc do recurso no fork:
+> 2026-12-02 (final; o teste 8 terminou); 2026-12-05: build do zero, leitura final do JFR e da decisão 48. Plano: `docs/09-plano-degrau-b.md`. Doc do recurso no fork:
 > `src/docs/paralelo.md`. Achados numerados: `DIAGNOSTICO.md` §8f (D-64 a D-83). Decisões: `PROGRESSO.md` 37 a 55.
 > **Todo número de servidor abaixo é indicação de carga sintética (mundo de teste, mini-bases por comando, bots, cópia de
 > `prepare-test-env.sh`), não medição de produção** (decisão 30; plano §12).
@@ -15,6 +15,9 @@ completos foram feitos no jar `b300ec39…` (passos 7 e 7b, `paralelo.md` §11);
 testes 1 a 5 e os testes 6, 7 e 8 (D-82). Na dose curta, as leituras do driver (`fotos-main`), os logs e os `caso-*.json` do boot
 principal se perderam (defeito da ferramenta, corrigido depois); os números vêm de `t15/b-main-1.log` (11 leituras) e da
 contagem offline do mundo, e esse boot não foi refeito: prova mais fraca (`revisao-parteC.md` M6). Recurso desligado por padrão (`paralelo.ligado: false`).
+**Conferência do sha256 (build do zero, 2026-12-05):** o jar reconstruído do zero deu outro sha256 (`6e948418…50a1`), mas as
+classes são iguais byte a byte; a única diferença é a hora do build gravada dentro do `binpatches.pack.lzma` (e a data de 313
+entradas do zip). O jar que vale continua sendo o testado, `e96ae8ad…` (§7).
 
 **Resumo (5 linhas)**
 1. A máquina funciona nos testes: até 4 lotes por tick em 1 a 4 threads de região; nada perdido nem duplicado (na onda 1 nenhum item se move dentro da fase).
@@ -169,7 +172,10 @@ fotos (`paralelo.md` §10.12). Portão e barreira não mudaram.
   todas contadas em "descontadas" (mesmo m3 da revisão do m-A). Estreitar a dispensa não foi feito (decisão do coordenador).
 - **m-B:** escrita de fora parada mais de 1 s entre a guarda e a lista (esperando o monitor dos plugins, pausa longa de GC,
   leitura de disco) ainda dá **violação falsa**: parada limpa, nada perdido (`rev-correcao-i1-t1.md` m-B; sonda com 1 200 ms
-  derruba, com 700-800 ms não).
+  derruba, com 700-800 ms não). **Gatilho real visto em teste:** no teste 8 a leitura de heap da própria ferramenta
+  (`GC.class_histogram`, `p8_24h.py:21`) provocou pausas de GC completo de 649 a 1030 ms; a de 1030 ms (bloco 13, 05:28:14 na
+  hora local UTC−3 do JFR, `p9/jfr-extr/bloco-13-p8-final.gc`) passou da margem de 1 s. Com escritas de fora em 0 não havia
+  escrita em trânsito, então não houve violação falsa (dedução, não observada; §6.3).
 - **m-D:** com duas threads de fora a hora anotada pode andar para trás; só vira violação falsa se uma ficar parada mais de
   1 s (mesma família do m-B; não reproduzido) (`rev-correcao-i1-t1.md` m-D).
 - **m-F:** o modo `sombra_ordenada` tem a mesma foto **sem** dispensa: escrita de fora entre as duas fotos segue `ao_violar`
@@ -203,7 +209,7 @@ fotos (`paralelo.md` §10.12). Portão e barreira não mudaram.
 | 5 | Mutação (`injetar`) | `b300ec39`; final | **PASSOU**: os seis `injetar` detectados, parada limpa ou rebaixamento, mundo religa; no final, injeções feitas 162 a 445 s depois do boot, todas pegas | `paralelo.md` §11; D-82 |
 | 6 | Sem regressão (desligado × jar anterior) | final × `c8125bf6` | **ACEITO COM DESVIO** (não "passou"): medianas final 8,918 / 8,972 / 8,946 ms contra anterior 8,450 / 8,751 / 9,030 ms, +2,3% no total, menor que a variação entre boots do mesmo jar (6,9%), e +3,4% na dimensão 0, onde o recurso roda (`revisao-parteC.md:30`). O D-82 não diz se o 6,9% foi medido no total ou na dimensão 0; por isso a comparação dos +3,4% com o ruído não está estabelecida (não verificado). Diferencial aproximado (decisão 49): entre jars 455 a 617 diferenças, mesmo jar 412 a 621 (recalculado pela revisão; o D-82 escreve "362 a 617", que mistura medidas, `revisao-parteC.md` M2). Uma única posição se separa certinho por jar: o bloco (199,1,144), id 862 nos 4 mundos do jar anterior e 1980 nos 3 do final; a chunk dele foi gerada durante a execução e é 1 das 784 posições que variam nos 7 mundos; a revisão concluiu que é ruído de geração de mundo (`revisao-parteC.md` M9). Desvio: 4 de 6 fotos calibradas passaram de 40 ticks (−45 a −56); o ruído deste mundo é ~8 vezes o da Etapa 2.5, então o diferencial só pegaria regressão grande. Baús de uma coluna da carga deram 39/33 no jar anterior e 38/34 ou 39/33 no final, soma 72 conservada (o mesmo ±1 aparece dentro do jar final): aceito como fase da fornalha, mas fere a letra do critério (i) do roteiro (M3 da parte C) | D-82; decisões 49 e 52; `revisao-parteC.md` M1, M2, M3, M9 |
 | 7 | Ganho (meta de máquina) | final | **MEDIDO; meta cumprida** (40,33 ≤ 45 ms). Na carga do modpack: ganho nenhum | D-82; §2 acima |
-| 8 | 24 h | final, em blocos | **CUMPRIDO EM BLOCOS, COM RESSALVAS, A CONFIRMAR** (não "passou" puro): 24,03 h de servidor no mesmo mundo = 17,97 h em 7 blocos limpos (o bloco 1, de 4,0 h, foi cortado e conta pela 53c) + 6,06 h em 2 blocos que a ferramenta marcou "falhou" e o coordenador aceitou (5: medição de heap; 8: falso positivo do detector); 4 blocos cortados não somam. Zero perda de item e energia, cadeia de continuidade passou, contadores em 0. Ressalvas: nenhuma JVM viva por 24 h (maior janela contínua 4,0 h; limpa 3,03 h); da leitura h02 do bloco 1 até o fim (~22 das 24,03 h) nenhuma quantidade medida mudou (carvão, itens e tiles da carga, controle, sítios, livro-caixa), então nessas horas "zero perda" quer dizer que nada sumiu com as quantidades paradas, não que algo se moveu e se conservou (causa na carga: todo o minério já fundido, verificado; no controle: não verificado; §6.6, ressalva 6); 22g aberta; contador de escritas de fora nunca visto subir; ver §6 | `p9/provas-24h/resumo-blocos.txt`; resumos e `series.jsonl` dos blocos; decisão 53; `PROGRESSO.md:196-208` |
+| 8 | 24 h | final, em blocos | **CUMPRIDO EM BLOCOS, ACEITO COM RESSALVAS (decisão 55)** (não "passou" puro): 24,03 h de servidor no mesmo mundo = 17,97 h em 7 blocos limpos (o bloco 1, de 4,0 h, foi cortado e conta pela 53c) + 6,06 h em 2 blocos que a ferramenta marcou "falhou" e o coordenador aceitou (5: medição de heap; 8: falso positivo do detector); 4 blocos cortados não somam. Zero perda de item e energia, cadeia de continuidade passou, contadores em 0. Ressalvas: nenhuma JVM viva por 24 h (maior janela contínua 4,0 h; limpa 3,03 h); da leitura h02 do bloco 1 até o fim (~22 das 24,03 h) nenhuma quantidade medida mudou (carvão, itens e tiles da carga, controle, sítios, livro-caixa), então nessas horas "zero perda" quer dizer que nada sumiu com as quantidades paradas, não que algo se moveu e se conservou (causa na carga: todo o minério já fundido, verificado; no controle: não verificado; §6.6, ressalva 6); 22g aberta; contador de escritas de fora nunca visto subir; ver §6 | `p9/provas-24h/resumo-blocos.txt`; resumos e `series.jsonl` dos blocos; decisão 53; `PROGRESSO.md:197-209` |
 
 ## 6. Teste 8 (24 h) em blocos
 
@@ -232,12 +238,12 @@ contínuas pode não aparecer. A maior janela contínua é a do maior bloco; a m
 | 2 | 04:27:50 a 06:06:34 | **1,63 h** (1,6285) | limpo, tempo cumprido (encurtado pela guarda do uptime) | TUDO PASSOU; continuidade contra o mundo parado do bloco 1 | 5 leituras; heap +11,8 MiB/h; 1 alerta "visão no jogo não confere" (abaixo); 2/0 em cada leitura; rodou o driver antigo, carregado antes das duas correções importantes do executor (do bloco 3 em diante vale o novo) |
 | 3 | 07:15:46 a 10:18:26 | **3,03 h** (3,0282) | limpo, tempo cumprido | TUDO PASSOU; continuidade contra o mundo parado do bloco 2; 0 alerta | 7 leituras; heap −5,4 MiB/h; tick 20,5 a 38,9 ms fora do t0 (`progresso.log`); 2/0 em cada leitura |
 | 4 | 11:30:12 a 14:32:57 | **3,03 h** (3,0288) | limpo, tempo cumprido | TUDO PASSOU; continuidade contra o mundo parado do bloco 3 | 7 leituras; heap vivo 1570 a 1592 MiB (`progresso.log`), −8,7 MiB/h; tick 21,6 a 27,3 ms fora do t0; 1 alerta de visão (o mesmo chunk (0,0)); 1/0 em cada leitura; aviso do revisor: um `find /` dele rodou 2 a 3 min em segundo plano durante este bloco; as leituras de 30 em 30 min não mostram pico, e um pico entre leituras não foi procurado |
-| 5 | 15:42:04 a 18:44:45 | **3,03 h** (3,0284) | `stop` limpo; ferramenta marcou **"falhou"**; **aceito** pelo coordenador | todos os critérios passaram menos "sem vazamento"; continuidade contra o bloco 4 | a leitura final deu 4426 MiB vivos contra ~1560 nas outras 6 (`PROGRESSO.md:203`): o `GC.class_histogram` não fez o GC completo (console: "GC locker is held; pre-dump GC was skipped") e contou lixo; **erro de medição**, não vazamento (`docs/pesquisa/teste8-bloco05-salto-heap.md`). O "últimos 2993 MiB, +1137,7 MiB/h" do resumo é a média das duas últimas leituras, que inclui essa ((1560 + 4426) / 2; `p8_24h.py:1736-1745`). Ferramenta corrigida para invalidar e repetir leitura com GC pulado (fork `0c21bdba`) e bloco aceito (`--aceitar-falha 5`; `PROGRESSO.md:204`); tick 22,5 a 29,7 ms; 2/0 |
-| 6 | 19:54:25 a 22:57:09 | **3,03 h** (3,0296) | limpo, tempo cumprido | TUDO PASSOU; continuidade contra o bloco 5; 0 alerta | primeiro bloco com a leitura de heap corrigida, todas válidas na 1ª tentativa (`PROGRESSO.md:205`); heap vivo 1571 a 1587 MiB, −8,8 MiB/h; tick 21,2 a 29,5 ms; 1/0 |
-| 7 | 2026-12-02 00:06:02 a 01:42:55 | não soma (~1,6 h de teste) | **cortado** pelo reinício do container (~01:42) | leituras até m090 normais | 4 leituras; tick 17,7 a 25,9 ms; heap vivo 1566 a 1580 MiB; contadores em 0; 2/0. O bloco 8 recomeçou do snapshot do bloco 6 (`PROGRESSO.md:206`). Vida do container nesta amostra: ≥ 23,39 h (`resumo-blocos.txt`) |
-| 8 | 01:53:27 a 04:56:09 | **3,03 h** (3,0285) | `stop` limpo; ferramenta marcou **"falhou"**; **aceito** pelo coordenador | todos os outros critérios passaram; continuidade contra o bloco 6 | as 6 "linhas nossas" não são exceção: são quadros `hoshiestar.orcamento.ComandoRegioes`/`ComandoHoshie` dentro das amostras de pilha do vigia, num tick lento de 3532 ms no t0 (`provas-24h/bloco-08/vigia-tick-lento-t0.txt`, `excecoes-nossas.txt`); falso positivo do detector (`--aceitar-falha 8`, `PROGRESSO.md:207`); heap vivo 1555 a 1570 MiB, −4,9 MiB/h; tick 18,6 a 23,9 ms; 4/0 |
+| 5 | 15:42:04 a 18:44:45 | **3,03 h** (3,0284) | `stop` limpo; ferramenta marcou **"falhou"**; **aceito** pelo coordenador | todos os critérios passaram menos "sem vazamento"; continuidade contra o bloco 4 | a leitura final deu 4426 MiB vivos contra ~1560 nas outras 6 (`PROGRESSO.md:204`): o `GC.class_histogram` não fez o GC completo (console: "GC locker is held; pre-dump GC was skipped") e contou lixo; **erro de medição**, não vazamento (`docs/pesquisa/teste8-bloco05-salto-heap.md`). O "últimos 2993 MiB, +1137,7 MiB/h" do resumo é a média das duas últimas leituras, que inclui essa ((1560 + 4426) / 2; `p8_24h.py:1736-1745`). Ferramenta corrigida para invalidar e repetir leitura com GC pulado (fork `0c21bdba`) e bloco aceito (`--aceitar-falha 5`; `PROGRESSO.md:205`); tick 22,5 a 29,7 ms; 2/0 |
+| 6 | 19:54:25 a 22:57:09 | **3,03 h** (3,0296) | limpo, tempo cumprido | TUDO PASSOU; continuidade contra o bloco 5; 0 alerta | primeiro bloco com a leitura de heap corrigida, todas válidas na 1ª tentativa (`PROGRESSO.md:206`); heap vivo 1571 a 1587 MiB, −8,8 MiB/h; tick 21,2 a 29,5 ms; 1/0 |
+| 7 | 2026-12-02 00:06:02 a 01:42:55 | não soma (~1,6 h de teste) | **cortado** pelo reinício do container (~01:42) | leituras até m090 normais | 4 leituras; tick 17,7 a 25,9 ms; heap vivo 1566 a 1580 MiB; contadores em 0; 2/0. O bloco 8 recomeçou do snapshot do bloco 6 (`PROGRESSO.md:207`). Vida do container nesta amostra: ≥ 23,39 h (`resumo-blocos.txt`) |
+| 8 | 01:53:27 a 04:56:09 | **3,03 h** (3,0285) | `stop` limpo; ferramenta marcou **"falhou"**; **aceito** pelo coordenador | todos os outros critérios passaram; continuidade contra o bloco 6 | as 6 "linhas nossas" não são exceção: são quadros `hoshiestar.orcamento.ComandoRegioes`/`ComandoHoshie` dentro das amostras de pilha do vigia, num tick lento de 3532 ms no t0 (`provas-24h/bloco-08/vigia-tick-lento-t0.txt`, `excecoes-nossas.txt`); falso positivo do detector (`--aceitar-falha 8`, `PROGRESSO.md:208`); heap vivo 1555 a 1570 MiB, −4,9 MiB/h; tick 18,6 a 23,9 ms; 4/0 |
 | 9 | 05:06:21 a 08:08:57 | **3,03 h** (3,0273) | limpo, tempo cumprido | TUDO PASSOU; continuidade contra o bloco 8; 0 alerta | 7 leituras; heap vivo 1558 a 1574 MiB, −9,1 MiB/h; tick 21,6 a 32,7 ms; 3/0 |
-| 10 a 12 | 08:08:59 a 08:11:00 | não somam | **cortados** no preparo, sem ligar servidor | o driver recusa começar com pouco disco ("pouco disco livre para comecar: 4.3 GiB", resumos dos blocos 10 a 12) | o executor parou pela regra de 3 cortes seguidos; disco liberado e relançado com `--max-cortados 10` (`PROGRESSO.md:208`). O `console-principal.log.gz` deles repete as linhas do bloco 9 (mesmo "Done" às 02:00:23): não é leitura. O "F" de "descontadas", livro-caixa etc. desses blocos no `resumo-blocos.txt` é falta de leitura, não valor errado |
+| 10 a 12 | 08:08:59 a 08:11:00 | não somam | **cortados** no preparo, sem ligar servidor | o driver recusa começar com pouco disco ("pouco disco livre para comecar: 4.3 GiB", resumos dos blocos 10 a 12) | o executor parou pela regra de 3 cortes seguidos; disco liberado e relançado com `--max-cortados 10` (`PROGRESSO.md:209`). O `console-principal.log.gz` deles repete as linhas do bloco 9 (mesmo "Done" às 02:00:23): não é leitura. O "F" de "descontadas", livro-caixa etc. desses blocos no `resumo-blocos.txt` é falta de leitura, não valor errado |
 | 13 | 08:26:41 a 08:41:20 | **0,23 h** (0,2287) | limpo, tempo cumprido | TUDO PASSOU; continuidade contra o bloco 9 | bloco curto que fecha as 24 h (722 s pedidos); 2 leituras; heap vivo 1547 e 1564 MiB (`progresso.log`): os +87,4 MiB/h do `resumo-blocos.txt` vêm de 2 pontos em 14 min e são só informativos (o critério de vazamento fica INFORMATIVO com menos de 3 pontos válidos); tick 21,7 ms no final; 2/0 |
 | **Total** | 2026-11-30 22:15 a 2026-12-02 08:41 | **24,03 h** de servidor no mesmo mundo = **17,97 h** em 7 blocos limpos (1, 2, 3, 4, 6, 9 e 13; o bloco 1 foi cortado e conta pela 53c) + **6,06 h** em 2 blocos com falha aceita (5 e 8). **4 blocos cortados** não somam (7, 10, 11 e 12) | | **cumprido em blocos, com ressalvas** (veredito abaixo) | maior janela contínua: **4,0 h** (bloco 1, cortado); maior janela **limpa**: **3,03 h** (empatam os blocos 3, 4, 6 e 9; o maior é o 6, 3,0296 h) (`resumo-blocos.txt`: "MAIOR JANELA CONTINUA: 4.00 h") |
 
@@ -279,6 +285,13 @@ foi lida à mão (análise de um investigador pedida pelo coordenador, 2026-12-0
   `grep -l "escritas de fora (hora anotada) 0" periodos/estado-*.txt` e `grep -c "escritas de fora 0;" progresso.log` em
   cada bloco (contagens iguais ao número de leituras). As primeiras leituras do console de cada boot e o religar do bloco 1
   (`console-religar.log.gz`) também dão 0.
+- **Reconferido em 2026-12-05 (verificado; julgamento opus do passo 9 e de novo nesta revisão):** a linha "fotos dos
+  invariantes" de todos os `estado-*.txt` lida inteira com `grep` e `sort | uniq -c`, não por amostra: as mesmas 52 leituras nos blocos que valem (b01 3,
+  b02 5, b03 a b06, b08 e b09 7 cada, b13 2) e 4 no bloco 7, todas com "diferenças descontadas 0" e "escritas de fora 0"
+  (`p9/blocos-24h/bloco-*/periodos/estado-*.txt` e `p9/teste8-24h-b/periodos/estado-*.txt`; 56 leituras ao todo,
+  como na tabela de `p9/extracao-final.md`). Os blocos 10 a 12 não têm leitura (o driver recusou começar por pouco disco, 4.3 GiB;
+  `resumo.txt` e `progresso.log` deles): o "F" deles no `resumo-blocos.txt` é falta de leitura. **Decisão 48: passou** (descontadas 0;
+  escritas de fora sem crescer).
 - O contador só sobe (`FaseParalela.java:595-598`), então 0 constante quer dizer que não cresceu: **pela decisão 48, não há
   falha**.
 - **Limite:** um contador sempre em 0 não separa "nenhuma escrita de fora" de "carimbo que não dispara". No teste 8 não houve
@@ -288,7 +301,7 @@ foi lida à mão (análise de um investigador pedida pelo coordenador, 2026-12-0
 
 ### 6.2 Fases sem conferência: 1 a 4 por boot, explicadas pelo primeiro segundo
 
-- **Valores (verificado; iguais do t0 ao final em cada boot):** bloco 1 = 1; 2 = 2; 3 = 2; 4 = 1; 5 = 2; 6 = 1; 7 = 2;
+- **Valores (verificado; iguais do t0 ao final em cada boot; reconferidos em 2026-12-05 na mesma extração do §6.1):** bloco 1 = 1; 2 = 2; 3 = 2; 4 = 1; 5 = 2; 6 = 1; 7 = 2;
   8 = 4; 9 = 3; 13 = 2; religar do bloco 1 = 4 (linha "fotos sem conferencia" de cada `resumo.txt`; `console-religar.log.gz`).
   O número fica fixo desde a primeira leitura do driver (`inicio-estado.txt`; no bloco 1, `inicio-antes-da-carga-estado.txt`),
   feita 4,4 a 7,5 min depois do "Done" (hora do console nos dois; bloco 1: "Done" 19:04:00 e leitura 19:11:32, ~7,5 min; pela
@@ -323,6 +336,17 @@ foi lida à mão (análise de um investigador pedida pelo coordenador, 2026-12-0
   leituras quando há 6 ou mais, `p8_24h.py:1739-1740`). O bloco 5 é erro de medição (acima); o bloco 13 tem 2 pontos e só
   informa. Vazamento lento que só
   apareceria numa JVM viva por 24 h: blocos não mostram (decisão 53d).
+- **Pausas de GC pelo JFR (verificado em 2026-12-05):** eventos `jdk.GarbageCollection` extraídos em `p9/jfr-extr/*.gc`
+  (18 gravações); para não somar parcial e final do mesmo bloco foram contadas as 10 que cobrem cada bloco: a final dos
+  blocos 2 a 6, 8, 9 e 13 e a parcial dos blocos 1 e 7 (o 1 tem a final vazia, o 7 foi cortado). Toda pausa de 500 ms ou mais
+  é `G1Full` com causa "Heap Inspection Initiated GC": 55 pausas, de 649 a 1030 ms, uma por leitura de heap do driver
+  (3 no bloco 1, 5 no 2, 7 em cada bloco de 3 h, 4 no 7, 2 no 13; 6 no bloco 5, que teve uma leitura com o GC pulado, acima;
+  55 pausas para 56 leituras). **Quem provoca essas pausas de quase 1 s é a leitura de heap da ferramenta** (`GC.class_histogram`,
+  `p8_24h.py:21`), não o jogo. Fora delas, a maior pausa foi 80,1 ms (bloco 5, causa "G1 Evacuation Pause"); nas outras 9
+  gravações a maior fica entre 44,8 e 69,0 ms, sempre `G1Old` por "CodeCache GC Threshold". `jdk.ThreadPark`: 2,19 a 2,20
+  milhões por bloco de 3 h (coerente com as threads 99,8% estacionadas, §4.1); `jdk.JavaMonitorEnter`: 4 a 27 por gravação,
+  desprezível (`p9/jfr-extr/*.summary`). As amostras das threads de região contadas na extração diferem da análise da 22g em
+  1 amostra nos blocos 1, 6 e 9 (368/369, 154/155, 195/196): não reconciliado; não muda o "0 tile+tile" nem o total da 22g.
 - O `p8-final.jfr` do bloco 1 tem **0 bytes**; os 285 730 093 bytes que o resumo do bloco 1 chama de "JFR final" são do
   `p8-parcial-02.jfr` (`ls -la teste8-24h-b/jfr`). Por que o final ficou vazio: não verificado.
 
@@ -334,7 +358,7 @@ Análise por investigador, 2026-12-02, sem arquivo de relatório próprio; scrip
 - **Onde (verificado):** em todos os 10 blocos rodados há um tick lento no t0, de 2,2 a 6,4 s (relatórios "TICK LENTO #" do
   vigia nos consoles; ex.: bloco 8 #6433, 3532 ms), 2 a 4 s depois do `JFR.start` do driver, 6 a 12 min depois do "Done" (do "Done", hora do console, UTC−3, ao
   `JFR.start`, hora do `progresso.log`, UTC: ~6 min em 7 dos 10 blocos, ~8,5 min nos blocos 2 e 4, ~12 min no bloco 1; no
-  bloco 8, "Done" às 22:47:31 e o tick às 22:53:27 a 22:53:31, hora do console). O registro do `PROGRESSO.md:207` diz "logo
+  bloco 8, "Done" às 22:47:31 e o tick às 22:53:27 a 22:53:31, hora do console). O registro do `PROGRESSO.md:208` diz "logo
   depois do boot"; o certo é no t0.
 - **O que a thread do servidor fazia (verificado, JFR do bloco 8):** 40 de 43 amostras processavam pacotes de movimento dos
   jogadores (rede; custo espalhado por vários mods: AM2 12, Aether 7, PlayerAPI 6, ProtocolLib 6, OpenComputers 3, outros 1
@@ -359,11 +383,11 @@ Análise por investigador, 2026-12-02, sem arquivo de relatório próprio; scrip
 Nenhum deles muda servidor nem medição de conservação; ficaram de fora durante a cadeia por decisão do coordenador.
 
 1. **Detector de "exceção nossa"** conta qualquer linha com classe `hoshiestar.*`, inclusive as amostras de pilha dentro do
-   relatório do vigia (falso positivo do bloco 8; `PROGRESSO.md:207`). **Recomendação:** ignorar os blocos do vigia (entre o
+   relatório do vigia (falso positivo do bloco 8; `PROGRESSO.md:208`). **Recomendação:** ignorar os blocos do vigia (entre o
    cabeçalho "TICK LENTO" e o fim do relatório) e contar só pilhas de exceção.
 2. **Conferência de visão** rígida ("nenhuma região abaixo de 81" e dependente das 10 regiões mais pesadas): alerta por causa
-   do chunk (0,0) (blocos 2 e 4). **Recomendação:** conferir só as regiões que têm bot (`PROGRESSO.md:200`).
-3. Menores já registrados da ferramenta de blocos e da leitura de heap (`PROGRESSO.md:197-198`, `:204`): trava por pasta e
+   do chunk (0,0) (blocos 2 e 4). **Recomendação:** conferir só as regiões que têm bot (`PROGRESSO.md:201`).
+3. Menores já registrados da ferramenta de blocos e da leitura de heap (`PROGRESSO.md:198-199`, `:205`): trava por pasta e
    não por cópia, `.bash` sem conferir arranque, `progresso.txt` pode voltar no tempo, testes da leitura de heap pulam sem os
    arquivos do bloco 5, agregador não conta leituras inválidas.
 4. **Recomendação de teste:** o `JFR.start` com o servidor já rodando (no t0, 6 a 12 min depois do "Done", §6.4) parece gerar o tick lento do t0; em testes futuros, ligar o JFR
@@ -411,16 +435,16 @@ contadores, descontadas e escritas de fora em 0 e o conjunto elegível 4/4/132 d
 | Testes 1 a 6 e 8 passando para as 3 classes da onda 1 | **cumprido com ressalvas (decisão 55)** (pela letra, "passando", nem o 6 nem o 8 são um "passou" puro): 1 a 5 passaram; 6 **aceito com desvio**; 8 **cumprido em blocos, com ressalvas** (24,03 h somadas; 2 blocos com falha aceita; nenhuma JVM viva por 24 h; quantidades medidas paradas da h02 do bloco 1 até o fim, §6.6 ressalva 6; 22g aberta) | §5; §6.6 |
 | Teste 7 medido e registrado | **cumprido** (meta de 45 ms fechou) | D-82 |
 | Nenhum `kill` fora dos casos do `CLAUDE.md` | **cumprido no que está registrado**: passo 6, quatro `kill -TERM`, caso (a); passo 7, três, caso (a); 7b, nenhum; passo 9 parte A, nenhum; parte C, dois, caso (a); nenhum `kill -9`, nenhuma cópia travada. Teste 8: `kills []` em todos os resumos; os cortes foram reinícios do container (blocos 1 e 7) e recusa do driver por pouco disco no preparo (blocos 10 a 12), não `kill` nosso. No ensaio dos blocos o corte simulado matou só os processos python da ferramenta; o servidor parou com `stop`. Passos 0 a 5: o registro não fala de `kill` (**não verificado**) | `PROGRESSO.md`, registro de entregas |
-| Jar reconstruído do zero | **cumprido**: `servidor/build.sh` no modo completo (não `--rapido`): clone novo numa pasta que não pode existir antes, a partir de uma cópia local do Crucible `staging` (`scratchpad/src/Crucible-staging`), com `checkout` do commit fixado em `servidor/UPSTREAM` (`67b53034`, presente na cópia local), `setupCrucible`, 37 patches exportados do fork `18a46605`, `BUILD SUCCESSFUL`, 196 s; sha256 do log = `e96ae8ad…27c5`. Uma tentativa anterior falhou por rede (`build-final-403.log`: HTTP 403 ao baixar `launchwrapper-1.13.pom`). Reuso do cache de dependências do Gradle: não verificado. O mesmo sha nos boots dos testes da parte C e do teste 8 | `p9/build-final.log`; `p9/jar-final.info`; `servidor/build.sh:5,83-90`; `servidor/UPSTREAM`; `revisao-parteC.md` |
-| `PROGRESSO.md` e `DIAGNOSTICO.md` atualizados | **parcial, falta só inserir**: `PROGRESSO.md` tem o teste 8 até o fim (registro 2026-12-02, `PROGRESSO.md:208`); falta registrar o fechamento deste relatório. `DIAGNOSTICO.md`: o **D-83** (teste 8 e análises, com a nota que corrige o "362 a 617" do D-82 para 455 a 617 entre jars e 412 a 621 no mesmo jar, `revisao-parteC.md:30`, M2, e o "só a primeira fase") está escrito em `scratchpad/degrauB/p9/D-83.md`, **a inserir pelo coordenador** no §8f. `paralelo.md` atualizado no fork (topo, §0.7 e §10.11 apontam para este relatório; commits `811033fe` e `a69e4149`, só doc; o segundo põe no §0.7 os 2 blocos com falha aceita e a carga parada). A cópia `servidor/src/docs/paralelo.md` deste repositório ainda tem o texto antigo até o coordenador exportar | `DIAGNOSTICO.md` §8f; fork `811033fe`, `a69e4149`; `servidor/src/docs/paralelo.md:6,143,1194` |
+| Jar reconstruído do zero | **cumprido** (o critério pede jar reconstruído do zero, não sha igual; `docs/09-plano-degrau-b.md:408`). **Build de 30/11 = origem do jar testado, não conferência:** `servidor/build.sh` no modo completo, clone de uma cópia local do Crucible `staging` (`build-final.log:1`), `checkout` do commit fixado em `servidor/UPSTREAM` (`67b53034`; `servidor/build.sh:87-90`), 37 patches de `servidor/patches` (`build-final.log:2`), `BUILD SUCCESSFUL`, 196 s; o `jar-final.jar` foi gravado 11 s depois do `build-final.log` (07:57:04 e 07:57:15 UTC, `ls --full-time`); sha256 `e96ae8ad…27c5`, o jar dos boots da parte C e do teste 8. Uma tentativa anterior falhou por rede (`build-final-403.log`: HTTP 403 ao baixar `launchwrapper-1.13.pom`). **Reconstrução independente de 05/12 (a primeira):** `servidor/build.sh --work <scratchpad>/build-zero-p9 --mods <mods de teste> --github-raw --sem-testes`, clone de `https://github.com/CrucibleMC/Crucible` (`build-zero.log:1`), mesmo `checkout`, 37 patches (`build-zero.log:2`), `BUILD SUCCESSFUL`, 324 s (`build-zero.log:238-240`); sha256 `6e9484182382b23b6e947a1b204333f5f98634d41f6e67f3b2f256ed73ae50a1`, **diferente** do `e96ae8ad…`. Causa (verificado, Python `zipfile` e `cmp`): os dois jars têm as mesmas 5 420 entradas de arquivo e 262 pastas; só `binpatches.pack.lzma` tem conteúdo diferente, e todos os `.class` têm CRC e tamanho iguais; descompactado, o `binpatches` difere só nos bytes 14 a 17 contando de 1 (offsets 13 a 16), que são o campo `archive_modtime` do cabeçalho pack200, ou seja a hora do build: 2026-11-30 07:56:52 UTC contra 2026-12-05 20:50:54 UTC. Além disso 313 entradas do zip têm só a data diferente. Ou seja: o jar não é igual bit a bit porque guarda a hora do build, mas as classes são as mesmas byte a byte. Isso também resolve a dúvida sobre a cópia local do Crucible usada em 30/11: o clone do GitHub deu as mesmas classes. `test.sh` no workspace novo (modo rápido, 7 scripts de recurso): "TODOS OS TESTES PASSARAM", `SAIDA=0` (`test-zero.log`, fim). O jar que vale continua sendo o testado, `e96ae8ad…`. Não verificado: reuso do cache de dependências do Gradle nos dois builds; o jar novo com o servidor ligado (não foi ligado); se `servidor/patches` é igual ao export de `18a46605` (`jar-final.info` aponta esse export; as classes iguais sugerem que sim) | `p9/build-final.log`; `p9/build-zero.log`; `p9/test-zero.log`; `p9/jar-final.info`; `p9/jar-zero.jar`; `servidor/build.sh:83-90`; `servidor/UPSTREAM` |
+| `PROGRESSO.md` e `DIAGNOSTICO.md` atualizados | **cumprido no que cabe a este relatório**: `PROGRESSO.md` tem o teste 8 até o fim (registro 2026-12-02, `PROGRESSO.md:209`) e a decisão 55 (`PROGRESSO.md:148`); a marca do Degrau B como concluído na tabela de etapas e o registro do fechamento do passo 9 são feitos pelo coordenador no commit que fecha o passo. `DIAGNOSTICO.md`: o **D-83** está no §8f (`DIAGNOSTICO.md:617`), com a nota que corrige o "362 a 617" do D-82 para 455 a 617 entre jars e 412 a 621 no mesmo jar (`revisao-parteC.md:30`, M2) e o "só a primeira fase", e agora com o build do zero e as pausas de GC da leitura de heap. `paralelo.md` atualizado no fork (commits `811033fe`, `a69e4149` e `6a8cf123`, só doc; o último registra o build do zero e, no m-B, a pausa de GC da ferramenta). A cópia `servidor/src/docs/paralelo.md` deste repositório foi atualizada com o export do fork em `6a8cf123` (2026-12-05) | `DIAGNOSTICO.md:617`; `PROGRESSO.md:148,209`; fork `811033fe`, `a69e4149`, `6a8cf123`; `src/docs/paralelo.md:7,151,1203` (fork) |
 | Relatório diz que o ganho em produção é perto de zero e o que liberar | este documento, §2 e §3 | — |
 | Funil: qual veredito do passo 0 o segurou | este documento, §3 | D-64; `passo0-vereditos.md` §3.3 |
 
 ## 8. Próximos passos (ordem decidida)
 
-1. Feito: teste 8 fechado e este relatório; `paralelo.md` atualizado no fork (`811033fe`, `a69e4149`). Falta: inserir o D-83 no
-   `DIAGNOSTICO.md` (texto pronto, com a correção do "362 a 617" do D-82), copiar o `paralelo.md` para `servidor/`, e o
-   coordenador escolher a opção para a 22g (§4.1) e decidir se corrige os dois defeitos da ferramenta (§6.5).
+1. Feito: teste 8 fechado (decisão 55), jar reconstruído do zero (§7), este relatório, D-83 no `DIAGNOSTICO.md` e
+   `paralelo.md` atualizado no fork (`811033fe`, `a69e4149`, `6a8cf123`) e exportado para `servidor/src/docs/paralelo.md`;
+   o resto vai para o §10.
 2. **Migração para o Java 21** (decisão 51a, c): só muda o alvo de compilação e os testes; primeiro conferir a versão de
    bytecode que o RFB/FML e os transformadores aceitam e manter threads virtuais fora de `synchronized`. A troca dos pontos
    quentes do núcleo pelas APIs do Java 21 fica para depois do 1.0 (decisão 51d).
@@ -440,7 +464,8 @@ contadores, descontadas e escritas de fora em 0 e o conjunto elegível 4/4/132 d
   no motivo "fase criada há menos de 1 s" é dedução por exclusão, não leitura; a hora de cada incremento não sai em log.
 - Quem pede o chunk (0,0) do alerta de visão (`PROGRESSO.md`, registro 2026-12-01).
 - Kills nos passos 0 a 5 (o registro não fala; os passos 3 e 4 ligaram servidor, D-74, D-75).
-- Se o build final reaproveitou o cache de dependências do Gradle (só se sabe que o código veio de clone novo no commit fixado).
+- Se os builds de 30/11 e 05/12 reaproveitaram o cache de dependências do Gradle (só se sabe que o código veio de clone novo no
+  commit fixado).
 - Baú aberto por jogador humano (só bot).
 - Causa das diferenças do mundo inteiro no P3 × O do jar final, entre elas o bloco (88,4,1743) do SitioC que só existe no O
   (`revisao-parteC.md:29`).
@@ -449,10 +474,14 @@ contadores, descontadas e escritas de fora em 0 e o conjunto elegível 4/4/132 d
   (`revisao-parteC.md` M6).
 - Percentuais do §3 (estimativas do levantamento do Folia, não medidos).
 - Vazamento lento que só apareceria com uma JVM viva por 24 h (blocos não mostram; decisão 53d).
-- JFR do teste 8: analisado só nos 7 blocos limpos (1 parcial, 2, 3, 4, 6, 9, 13) para a 22g e no bloco 8 para o tick lento;
-  os `p8-parcial-05.jfr` e os blocos 5 e 7 não foram analisados. O `p8-final.jfr` do bloco 1 tem 0 bytes (motivo não
-  verificado); os 285 730 093 bytes do resumo são do `p8-parcial-02.jfr`.
-- Autenticidade da cópia local do Crucible `67b53034` usada no build do zero (só se sabe que o commit está presente nela).
+- JFR do teste 8: a leitura de GC cobriu todos os blocos (§6.3), mas a busca de pares tile+tile da 22g só os 7 blocos limpos
+  (1 parcial, 2, 3, 4, 6, 9, 13): nos blocos 5, 7 e 8 ela não foi feita; o tick lento foi aberto só no bloco 8. Diferença de
+  1 amostra entre a extração e a 22g nos blocos 1, 6 e 9 não reconciliada. O `p8-final.jfr` do bloco 1 tem 0 bytes (motivo
+  não verificado); os 285 730 093 bytes do resumo são do `p8-parcial-02.jfr`.
+- Build do zero: `servidor/patches` + `servidor/src` aplicados sobre o commit de `UPSTREAM` dão `src/main` idêntico ao do fork
+  `18a46605` (verificado na revisão final de 2026-12-05; só o bit de execução de 10 `.bash` se perde na cópia do repositório). Como o jar
+  novo se comporta com o servidor ligado (não foi ligado); o build não foi rodado duas vezes seguidas (a hora do build já
+  explica toda a diferença vista).
 - Teste 8, 22g: se duas threads de região rodaram tile ao mesmo tempo (o JFR não tem resolução); o custo por lote (~3 µs) e a
   causa de ~80% das fases terem uma só thread pegando lote são estimativa e hipótese; se o código do amostrador do jdk21u citado
   é o do JDK usado (`docs/pesquisa/22g-sobreposicao-tiles-jfr.md`).
@@ -470,3 +499,29 @@ contadores, descontadas e escritas de fora em 0 e o conjunto elegível 4/4/132 d
   subiu 10 J entre o t0 e a h02 (a carga parou porque fundiu todo o minério; §6.6, ressalva 6).
 - Teste 8: o que causou a média de tick alta no t0 (37,6 a 214,5 ms) além do tick lento; quem segurava o GC locker no
   bloco 5; pico de tick entre leituras no bloco 4 (o `find /` do revisor).
+
+## 10. Pendências que passam para depois
+
+Nenhuma bloqueia o fechamento do Degrau B; todas ficam registradas para a próxima etapa ou para quando o tema voltar.
+
+1. **22g** (duas threads em código de tile ao mesmo tempo): segue aberta; o coordenador escolhe uma das 4 opções do relatório
+   da 22g (§4.1; `docs/pesquisa/22g-sobreposicao-tiles-jfr.md`).
+2. **Teste com fluxo contínuo de item**, quando entrar na fase uma classe que mova item: no teste 8 as quantidades ficaram
+   paradas depois da h02 do bloco 1 (§6.6, ressalva 6; decisões 47 e 55b). Antes de liberar classe que segure trava, fechar o
+   N2; antes de liberar classe que chegue nos métodos com código de terceiros antes das guardas, o m5 pede veredito
+   (`paralelo.md` §0.7 e §10.11).
+3. **Marcadores por região a cada tick** (plano §3 e §12.2): fora da primeira entrega (decisão 47; §4.3).
+4. **Defeitos da ferramenta de teste** (§6.5): o detector de "exceção nossa" conta quadros das amostras de pilha do vigia
+   (falso positivo do bloco 8); a conferência de visão é rígida (chunk (0,0)); os menores da ferramenta de blocos e da leitura
+   de heap; ligar o JFR junto com a JVM nos próximos testes.
+5. **Menores de concorrência aceitos** (§4.2): m-B (escrita de fora parada mais de 1 s dá violação falsa, com parada limpa; a
+   pausa de 1030 ms da leitura de heap mostra que o gatilho existe), m-D e m-F; m-A (estreitar a dispensa de 1 s, não feito);
+   M8 (conferência das fotos sem injeção em boot) e provar o carimbo de escrita de fora num boot (contador nunca visto subir).
+6. **Menores das revisões** (§7): M1 a M10 da parte C; m2, m4, m5 e m6 da revisão final; m1, m2 e m4 da revisão do m-A;
+   pendência 22 do `PROGRESSO.md`.
+7. **Uma JVM viva por 24 h**, quando o ambiente permitir: blocos não mostram vazamento lento (decisão 53d).
+8. **Causas em aberto do teste 8**: por que o controle parou com minério sobrando; quem pede o chunk (0,0); por que 1 a 4 fases
+   sem conferência por boot; se o `JFR.start` causa o tick lento do t0 (§9).
+9. **Opcional:** jar igual bit a bit entre builds exigiria fixar a hora gravada no `binpatches.pack.lzma`; o critério não pede
+    (§7).
+11. **Produção:** ligar, mesmo em `sombra`, só com decisão do admin (§8, item 5).

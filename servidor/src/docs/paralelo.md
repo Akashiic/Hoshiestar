@@ -5,7 +5,9 @@ funil, nao foi feito: decisao 39a), atualizada para o codigo congelado do passo 
 final e a conferencia das fotos visivel, secao 10.12). A **secao 0** resume o recurso para quem vai liga-lo; as secoes 1 a 10 sao a referencia
 de cada passo; a **secao 11** traz o resultado da onda 1 no modpack. Os testes 6 a 8 do plano (sem regressao, ganho e
 24 h, passo 9) ja rodaram no jar final `e96ae8ad...27c5`: o resultado esta no relatorio do Degrau B
-(`docs/10-relatorio-degrau-b.md` do repositorio do projeto; DIAGNOSTICO D-82 e D-83), e esta doc nao repete os numeros. Tudo foi exercitado so em copia de teste, com carga sintetica. Com tudo
+(`docs/10-relatorio-degrau-b.md` do repositorio do projeto; DIAGNOSTICO D-82 e D-83), e esta doc nao repete os numeros. O jar foi
+reconstruido do zero em 2026-12-05 (clone do GitHub no commit de `servidor/UPSTREAM`, os 37 patches de `servidor/patches`):
+as classes saem iguais byte a byte; o sha256 muda so pela hora do build gravada no `binpatches.pack.lzma` (relatorio, secao 7). Tudo foi exercitado so em copia de teste, com carga sintetica. Com tudo
 no padrao (`paralelo.ligado: false`) o servidor se comporta como antes.
 
 Partes: os pre-requisitos sem fase (as chaves do `hoshiestar.yml`, as recusas de boot, o comando `hoshie paralelo` e a
@@ -1141,7 +1143,7 @@ tiles por tick**. Config da copia: `orcamento` em `medir`, `parada.ligado: true`
   todos a JVM saiu, o mundo religou no boot seguinte e a conservacao fechou. O ultimo mundo da cadeia (do segundo
   `dormir` + `stop`) so foi contado, nao religado. Nao rodou: o terceiro caminho da regra 5 do plano
   (`G_SERVIDOR_NO_EXIT` da `MaquinaDeParada`), que nao foi provocado no modpack; e a parte de bordas do teste 3 (passo 7).
-- **Prazo fixo do aborto:** os 10 s da secao 7 do plano ("valor a confirmar no passo 6") foram mantidos; as duas paradas
+- **Prazo fixo do aborto:** os 10 s da secao 7 do plano (o plano deixava o valor para o passo 6) foram mantidos; as duas paradas
   forcadas esperaram os 10 s e salvaram em 15 a 16 s ao todo. O plano dizia que o limite duro da parada cresceria 10 s;
   a `MaquinaDeParada` nao foi mexida: a espera acontece dentro do salvamento da parada e conta em
   `parada.espera_salvar_segundos`, e o comando `hoshie paralelo estado` diz isso.
@@ -1244,7 +1246,9 @@ saida. Uma escrita legal (plugin, rede) virava "invariante da fase quebrado" e p
   conferencia na pratica. Estreitar a dispensa (so operacoes que mudam o que a foto le, so o mundo da fase) nao foi feito.
 - **m-B.** Escrita de fora que leva mais de 1 s entre a guarda e a lista (esperando o monitor do gerenciador de plugins
   num evento do Bukkit, pausa longa de GC, leitura de disco numa carga de chunk) e cai entre as duas fotos ainda da
-  "invariante da fase quebrado": parada limpa, nada perdido.
+  "invariante da fase quebrado": parada limpa, nada perdido. No teste de 24 h a propria leitura de heap da ferramenta
+  (`GC.class_histogram`) provocou pausas de GC de ate 1,03 s, acima da margem de 1 s; como o contador de escritas de fora
+  ficou em 0, nao havia escrita em transito e nao houve violacao falsa (deducao; relatorio, secao 4.2).
 - **m-D.** Com duas threads de fora, a que leu o relogio primeiro pode gravar por ultimo e a hora anotada anda para tras;
   so vira violacao falsa se ela ficar parada mais de 1 s entre ler o relogio e gravar (mesma familia do m-B; nao
   reproduzido).
