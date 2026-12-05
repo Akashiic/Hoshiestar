@@ -523,5 +523,5 @@ Nenhuma bloqueia o fechamento do Degrau B; todas ficam registradas para a próxi
 8. **Causas em aberto do teste 8**: por que o controle parou com minério sobrando; quem pede o chunk (0,0); por que 1 a 4 fases
    sem conferência por boot; se o `JFR.start` causa o tick lento do t0 (§9).
 9. **Opcional:** jar igual bit a bit entre builds exigiria fixar a hora gravada no `binpatches.pack.lzma`; o critério não pede
-    (§7).
-11. **Produção:** ligar, mesmo em `sombra`, só com decisão do admin (§8, item 5).
+   (§7).
+10. **Produção:** ligar, mesmo em `sombra`, só com decisão do admin (§8, item 5).
