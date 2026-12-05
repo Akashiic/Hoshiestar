@@ -143,7 +143,7 @@ código do Hodgepodge e do Et Futurum) e trocar a trava. Pendência 25.
 | Cliente TEOF-6.8 real (Java 8, xvfb), com JourneyMap no servidor | passa o handshake e entra; **é expulso uns 4 s depois** (§9) |
 | Cliente TEOF-6.8 real, sem JourneyMap no servidor | entra, passa a conferência de hash do DragonAPI, fica 3,5 min; `list` mostra 1 jogador online |
 | `servidor/test.sh` (modo rápido, mods da lista antiga) | saída 0, "TODOS OS TESTES PASSARAM" |
-| `servidor/test.sh` (modo rápido, mods da lista nova) | TESTE3 |
+| `servidor/test.sh` (modo rápido, mods da lista nova) | saída 1: só o `arsmagica.bash` falha, porque procura o jar `AM2.5-LTS-...-CR40.jar` da trava; os outros passam (pendência 25) |
 
 ## 9. Problema achado: JourneyMap e o DataFixerUpper
 
