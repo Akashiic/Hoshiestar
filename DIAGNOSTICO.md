@@ -4,6 +4,8 @@ Cada achado tem a evidência (comando, arquivo ou fonte). "Não verificado" quer
 dizer exatamente isso. Ambiente de trabalho: 4 núcleos, 15 GB de RAM, Linux,
 OpenJDK 21.0.13. Data: 2026-11-21.
 
+> **Lista de mods (2026-12-05, decisão 56):** tudo o que está neste arquivo até o §8f, inclusive os perfis de produção (§6, §7), a linha de base (§4) e as cargas sintéticas (§8d a §8f), foi medido com a **lista antiga** do pacote do servidor (227 arquivos em `mods/`, 292 mods carregados). A lista foi sincronizada com o cliente TEOF-6.8 (240 arquivos; `docs/11-sincronizacao-mods-teof68.md`). Nada foi medido de novo com a lista nova até esta data.
+
 ## 1. O pacote do servidor
 
 | Item | Valor | Evidência |
