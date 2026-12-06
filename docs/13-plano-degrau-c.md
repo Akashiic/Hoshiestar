@@ -871,6 +871,12 @@ Pendências do `PROGRESSO.md`:
 ligação. O que o C já faz nessa direção: falha do nosso código rebaixa só o mundo afetado para `contar` (§10). O erro de
 geração (E1) continua parando o servidor inteiro, como hoje e como a 58d pede. Pergunta A6 na §21.
 
+**Issue #15 (decisão 59c):** o isolamento de crash por região é ideia nova, para depois do 1.0. O C **não fecha essa
+porta**: deve existir **um ponto único onde o erro do tick de uma região é apanhado** (hoje, a volta das tarefas de região
+na `FaseParalela` do Degrau B). Regra para o C: nenhum passo cria um segundo lugar que apanhe erro do tick de região; o
+que a porta e a gravação lançam dentro do tick de região passa por esse mesmo ponto. O passo 1 confere no fonte onde ele
+está e se já é único; se não for, isso vira achado para o admin (o núcleo do B é intocado pela 51d).
+
 ## 18. Riscos (item 8)
 
 | # | Risco | Efeito se acontecer | O que o plano faz |
