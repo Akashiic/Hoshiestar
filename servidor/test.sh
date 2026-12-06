@@ -13,7 +13,9 @@
 #      bytecode de mod para o nosso transformador);
 #   2. compila as fontes e os testes com o javac do JDK 8 (o mesmo compilador do jar: bytecode 52);
 #   3. roda cada teste (classe hoshiestar.teste.Teste*) so no JDK 21 (decisao 51: o servidor roda no 21;
-#      a rodada em JDK 8 saiu; unica excecao: a mutacao de BetterQuesting e Mekanism, ver os .bash);
+#      a rodada em JDK 8 saiu). O JDK 8 so compila: javac, inclusive o javac 8 que a mutacao de BetterQuesting
+#      e Mekanism chama como processo a parte (a JVM dos testes e a do 21; ver os .bash). Nenhum teste roda na
+#      JVM do 8. Exige o JDK 21 (JAVA21_HOME): sem ele o script para com erro;
 #   4. com HOSHIE_MODS=<pasta mods/>: os scripts src/test/mods/*.bash (testes de correcoes embutidas com
 #      as classes reais dos mods; precisam do jar construido com --mods). Extensao .bash e nao .sh porque o
 #      .gitignore do upstream ignora *.sh (o script sumiria na exportacao).

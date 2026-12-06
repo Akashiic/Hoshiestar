@@ -144,7 +144,7 @@ Minecraft aparece no que roda na fase de coremod nem no que os testes isolados e
 HOSHIE_LIBS=<pasta libraries/ de um servidor> bash <workspace>/src/test/observador/teste-observador.bash <workspace>
 ```
 
-O `servidor/test.sh` já roda `src/test/*/teste-*.bash`. JDK 8 e 21. Resultado desta entrega (2026-11-23): todos passaram
+O `servidor/test.sh` já roda `src/test/*/teste-*.bash`, no JDK 21 (o JDK 8 só compila). Resultado desta entrega (2026-11-23, quando ainda rodava em JDK 8 e 21): todos passaram
 (`teste-observador.bash`: 125 + 58 + 13 + 44 + 3 verificações por JDK).
 
 - `TesteObservadorNucleo` (mundo falso): acesso na mesma seção, no vizinho (mesma região), distante (outra região),
@@ -329,7 +329,7 @@ aposentada, outra thread, trocas pelo `World` e de fora, classes achadas no camp
 `amostras` com operação/contexto/mod do contexto/mod da pilha/chamador, outra thread por operação e mod). `.txt`: seção
 "Protótipo da lista de tiles" com a INDICAÇÃO, a tabela por operação e as 30 maiores amostras. Só classes, mods e números.
 
-### 10.6 Testes isolados (`TesteListaObservada`, no `teste-observador.bash`, JDK 8 e 21)
+### 10.6 Testes isolados (`TesteListaObservada`, no `teste-observador.bash`, JDK 21)
 
 - **Diferencial**: `ListaObservadaArray` × `java.util.ArrayList` e `ListaObservadaHashed` × `HashedArrayList` (o objeto que o
   `World` usa de verdade em cada fase), 6 modos (sem observação; de fora; dentro do `World`; outra thread; lista aposentada;

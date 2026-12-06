@@ -318,7 +318,7 @@ os limites continuam iguais.
 
 ## 6. Testes isolados
 
-Um comando (JDK 8 e JDK 21):
+Um comando (roda no JDK 21; o JDK 8 só compila; os números históricos desta seção, anteriores à decisão 51, vieram de rodadas em JDK 8 e 21):
 
 ```
 HOSHIE_LIBS=<pasta libraries/ de um servidor> bash <workspace>/src/test/parada/teste-parada.bash <workspace> [--rapido]
@@ -594,7 +594,7 @@ o salvamento de parada; um segundo olhar de outro agente sobre as correções p�
 - Se o hodgepodge desta cópia tem `threadedWorldDataSaving` e `fixMinecraftServerLeak` ligados (não
   li valores de config). O que vi: os `data/*.dat` são gravados 3 a 4 s depois de `level.dat` e
   antes da saída, o que é compatível com o `closeSession()` rodando; não é prova.
-- JDK 8 no servidor real (as cópias rodam em JDK 21; os testes isolados rodam nos dois).
+- JDK 8 no servidor real (as cópias rodam em JDK 21; os testes isolados rodam só no 21 desde a decisão 51; o 8 só compila).
 - O vigia com o script de reinício **presente** (na cópia de teste o arquivo apontado por
   `restart-script` não existe; se na produção existe, não sei): com o script, o `RestartCommand`
   antes expulsa os jogadores, fecha a rede e pede a parada do laço, e registra um gancho que relança

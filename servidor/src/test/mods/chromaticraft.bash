@@ -57,7 +57,7 @@ mkdir -p "$OUT/ferramenta" "$OUT/srg" "$OUT/colas" "$OUT/classes"
 # 1. tradutor notch -> SRG (o mesmo mapa que o FML usa, de dentro do jar construido)
 "$J8/bin/javac" -nowarn -encoding UTF-8 -source 1.8 -target 1.8 -cp "$CPB:$ASMC" -d "$OUT/ferramenta" \
   "$W/src/test/mods/java/hoshiestar/teste/mods/RemapeadorSrg.java" "$W/src/test/mods/java/hoshiestar/teste/mods/MutarBytecode.java"
-"$J8/bin/java" -cp "$OUT/ferramenta:$CPB:$ASMC:$LZMA" hoshiestar.teste.mods.RemapeadorSrg "$JAR" "$OUT/srg" "$JAR" "$VAN"
+"${JAVAS[0]}" -cp "$OUT/ferramenta:$CPB:$ASMC:$LZMA" hoshiestar.teste.mods.RemapeadorSrg "$JAR" "$OUT/srg" "$JAR" "$VAN"
 SRV_SRG="$OUT/srg/$(basename "${JAR%.jar}")-srg.jar"
 MC_SRG="$OUT/srg/$(basename "${VAN%.jar}")-srg.jar"
 
@@ -155,7 +155,7 @@ if [[ -z "${CC_SEM_MUTACAO:-}" ]]; then
     rm -rf "$d"; mkdir -p "$d/srg" "$d/x/hoshiestar/chromaticraft/shift"
     cp -l "$OUT"/srg/*.jar "$d/srg/" 2>/dev/null || cp "$OUT"/srg/*.jar "$d/srg/"
     rm -f "$d/srg/$SRV_NOME"; cp "$SRV_SRG" "$d/srg/$SRV_NOME" # copia de verdade: o zip abaixo altera este arquivo
-    if ! "$J8/bin/java" -cp "$OUT/ferramenta:$CPB" hoshiestar.teste.mods.MutarBytecode "$BASE_GANCHO" "$d/x/$GANCHO_CLASSE" recusar "$@"; then
+    if ! "${JAVAS[0]}" -cp "$OUT/ferramenta:$CPB" hoshiestar.teste.mods.MutarBytecode "$BASE_GANCHO" "$d/x/$GANCHO_CLASSE" recusar "$@"; then
       echo "[chromaticraft] ERRO: a mutacao da cola C$n ($desc) nao mudou o bytecode (o padrao sumiu?)" >&2; falhas=$((falhas + 1)); return
     fi
     (cd "$d/x" && zip -q "$d/srg/$SRV_NOME" "$GANCHO_CLASSE")

@@ -255,7 +255,7 @@ lugar). Só uma medição antes/depois com JFR em produção ou numa cópia carr
 
 ## 6. Testes isolados
 
-Um comando (JDK 8 e JDK 21; ~2 min; `--rapido` ~30 s; `--bench` acrescenta o microbenchmark):
+Um comando (roda no JDK 21; o JDK 8 só compila; ~2 min; `--rapido` ~30 s; `--bench` acrescenta o microbenchmark):
 
 ```bash
 HOSHIE_LIBS=<pasta libraries/ de um servidor> bash <workspace>/src/test/chunkmap/teste-chunkmap.bash <workspace>
@@ -370,7 +370,7 @@ Uma cópia nova (`cmfix`), mesma sequência, logs em `fork/testes/chunkmap/fix/`
 
 - Ganho real no servidor (taxa de acerto em produção; onde vai parar o custo da primeira leitura do
   Chunk). Só os números do microbenchmark acima, que são indicação.
-- Boot em Java 8 (a produção usa Java 21; os testes isolados rodam nos dois).
+- Boot em Java 8 (a produção usa Java 21; os testes isolados rodam só no 21 desde a decisão 51).
 - Que nenhum mod ou plugin chama `put`/`remove` do mapa fora da thread do servidor em produção. Se
   chamar, o cache daquele mundo se desliga sozinho (seguro) e o status mostra o motivo e a thread.
 - Que nenhum leitor de outra thread exista em produção (o perfil de 602 s não mostrou nenhum; o status
@@ -537,7 +537,7 @@ Com o cache novo ativo ninguém lê as 4 casas e o fim do `put` as zera (4.5); a
 em cena depois de um desligamento por segurança, quando o mapa volta ao código original. Diferencial
 `ligado-cache4`: mesma regra do `ligado`, 0 falha.
 
-### 12.6 Testes (JDK 8 e 21)
+### 12.6 Testes (rodam no JDK 21; os números abaixo, anteriores à decisão 51, vieram de JDK 8 e 21)
 
 `src/test/chunkmap/teste-chunkmap.bash` (chamado pelo `servidor/test.sh`):
 

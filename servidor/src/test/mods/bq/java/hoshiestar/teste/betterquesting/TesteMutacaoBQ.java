@@ -13,12 +13,11 @@ package hoshiestar.teste.betterquesting;
 
 import hoshiestar.betterquesting.BetterQuesting;
 import hoshiestar.teste.Verifica;
+import hoshiestar.teste.mods.CompiladorJ8;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.util.Textifier;
 import org.objectweb.asm.util.TraceClassVisitor;
 
-import javax.tools.JavaCompiler;
-import javax.tools.ToolProvider;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -204,9 +203,9 @@ public final class TesteMutacaoBQ {
         System.out.println("-- mutacao no codigo-fonte do filtro");
         String filtro = new String(ler(new File(dirFonte, FILTRO)), Charset.forName("UTF-8"));
         String gancho = new String(ler(new File(dirFonte, GANCHO)), Charset.forName("UTF-8"));
-        JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
+        String javac = CompiladorJ8.achar();
         if (javac == null) {
-            v.sim(false, "mutacao: compilador Java nao disponivel (rode com um JDK)");
+            v.sim(false, "mutacao: javac do JDK 8 nao disponivel (passe -Dhoshie.javac8=<JDK 8>/bin/javac; o controle compara com o bytecode do javac 8)");
             return;
         }
         File ctl = compilar(javac, paraSrg(filtro), paraSrg(gancho), new File(trabalho, "controle"), cp);
@@ -280,7 +279,7 @@ public final class TesteMutacaoBQ {
      * recurso e os ganchos param de chamar o filtro). Controle: com o GanchoBQ sem a volta antecipada,
      * o mesmo teste ve 20 erros (o teste enxerga a falha).
      */
-    static void persistente(Verifica v, Fabrica f, JavaCompiler javac, String filtro, String gancho, File trabalho, String cp)
+    static void persistente(Verifica v, Fabrica f, String javac, String filtro, String gancho, File trabalho, String cp)
             throws Exception {
         if (contar(filtro, INICIO) != 1 || contar(filtro, FIM) != 1 || contar(gancho, VOLTA) != 2) {
             v.sim(false, "falha persistente: trechos do fonte mudaram (refaca o teste)");
@@ -339,7 +338,7 @@ public final class TesteMutacaoBQ {
     }
 
     /** Compila os dois fontes (nomes SRG) numa pasta nova; devolve a pasta das classes ou null. */
-    static File compilar(JavaCompiler javac, String filtro, String gancho, File dir, String cp) throws Exception {
+    static File compilar(String javac, String filtro, String gancho, File dir, String cp) throws Exception {
         apagar(dir);
         File base = new File(dir, "src/hoshiestar/betterquesting/filtro");
         File cls = new File(dir, "classes");
@@ -348,7 +347,7 @@ public final class TesteMutacaoBQ {
         escrever(new File(base, FILTRO), filtro);
         escrever(new File(base, GANCHO), gancho);
         ByteArrayOutputStream saida = new ByteArrayOutputStream();
-        int rc = javac.run(null, saida, saida, "-nowarn", "-encoding", "UTF-8", "-source", "1.8", "-target", "1.8",
+        int rc = CompiladorJ8.rodar(javac, saida, "-nowarn", "-encoding", "UTF-8", "-source", "1.8", "-target", "1.8",
                 "-cp", cp, "-d", cls.getPath(), new File(base, FILTRO).getPath(), new File(base, GANCHO).getPath());
         if (rc != 0) {
             System.out.println(saida.toString("UTF-8"));

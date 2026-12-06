@@ -50,7 +50,7 @@ mkdir -p "$OUT/ferramenta" "$OUT/srg" "$OUT/stubs" "$OUT/classes"
 # 1. tradutor notch -> SRG (o mesmo mapa que o FML usa, de dentro do jar construido)
 "$J8/bin/javac" -nowarn -encoding UTF-8 -source 1.8 -target 1.8 -cp "$CPB:$ASMC" -d "$OUT/ferramenta" \
   "$W/src/test/mods/java/hoshiestar/teste/mods/RemapeadorSrg.java"
-"$J8/bin/java" -cp "$OUT/ferramenta:$CPB:$ASMC:$LZMA" hoshiestar.teste.mods.RemapeadorSrg "$JAR" "$OUT/srg" "$JAR" "$VAN"
+"${JAVAS[0]}" -cp "$OUT/ferramenta:$CPB:$ASMC:$LZMA" hoshiestar.teste.mods.RemapeadorSrg "$JAR" "$OUT/srg" "$JAR" "$VAN"
 SRV_SRG="$OUT/srg/$(basename "${JAR%.jar}")-srg.jar"
 MC_SRG="$OUT/srg/$(basename "${VAN%.jar}")-srg.jar"
 
@@ -65,26 +65,21 @@ MC_SRG="$OUT/srg/$(basename "${VAN%.jar}")-srg.jar"
   $(find "$W/src/test/mods/bq/java" -name '*.java' | sort) \
   "$W/src/test/mods/java/hoshiestar/teste/mods/CarregadorMods.java" \
   "$W/src/test/mods/java/hoshiestar/teste/mods/RemapeadorSrg.java" \
+  "$W/src/test/mods/java/hoshiestar/teste/mods/CompiladorJ8.java" \
   "$W/src/test/java/hoshiestar/teste/Verifica.java"
 
-# 4. roda no JDK 21 (JAVAS); a mutacao no codigo-fonte do filtro roda a parte, na JVM do JDK 8 (ver abaixo)
+# 4. roda no JDK 21 (JAVAS), teste inteiro + mutacao no codigo-fonte do filtro (TesteMutacaoBQ). O javac que compila as
+#    variantes e o do JDK 8 (processo a parte, -Dhoshie.javac8): o controle compara o bytecode delas com o do jar, que o
+#    javac 8 gerou.
 falhas=0
 for java in "${JAVAS[@]}"; do
   MUT=()
-  if "$java" -cp "$OUT/classes:$SRV_SRG:$CPB:$ASMC:$LZMA" hoshiestar.teste.betterquesting.TesteBetterQuesting \
+  if [[ -z "${BQ_SEM_MUTACAO:-}" ]]; then
+    MUT=("fonte=$W/src/mods/java/hoshiestar/betterquesting/filtro" "cpmut=$MC_SRG:$SRV_SRG:$BQ:$VAN:$CPB:$ASMC")
+  fi
+  if "$java" -Dhoshie.javac8="$J8/bin/javac" -cp "$OUT/classes:$SRV_SRG:$CPB:$ASMC:$LZMA" hoshiestar.teste.betterquesting.TesteBetterQuesting \
       "$JAR" "$OUT/srg" "$BQ" "$VAN" "$OUT/classes" "$OUT/stubs" ${BQ_RAPIDO:+rapido} "${MUT[@]}"; then :; else
     falhas=$((falhas + 1)); echo "[betterquesting] FALHOU em $java"
   fi
 done
-# Hoshiestar (decisao 51, EXCECAO registrada): o controle da mutacao compara o bytecode compilado aqui (javax.tools da
-# JVM que roda) com o do jar (javac 8); com o javac 21 o controle falha. Por isso esta rodada (teste inteiro + mutacao)
-# roda tambem na JVM do JDK 8, alem da rodada acima no 21. Sair daqui exige o controle comparar so a logica (pendencia).
-if [[ -z "${BQ_SEM_MUTACAO:-}" ]]; then
-  java="$J8/bin/java"
-  MUT=("fonte=$W/src/mods/java/hoshiestar/betterquesting/filtro" "cpmut=$MC_SRG:$SRV_SRG:$BQ:$VAN:$CPB:$ASMC")
-  if "$java" -cp "$OUT/classes:$SRV_SRG:$CPB:$ASMC:$LZMA" hoshiestar.teste.betterquesting.TesteBetterQuesting \
-      "$JAR" "$OUT/srg" "$BQ" "$VAN" "$OUT/classes" "$OUT/stubs" ${BQ_RAPIDO:+rapido} "${MUT[@]}"; then :; else
-    falhas=$((falhas + 1)); echo "[betterquesting] FALHOU em $java (mutacao)"
-  fi
-fi
 [[ $falhas -eq 0 ]]

@@ -233,7 +233,7 @@ script:
    Mekanism e o IC2 do pacote **pelo classpath** (nada copiado), e passa a classe real
    `SynchronizedMatrixData` pelo **registro de correções real** (`Mekanism.registrar`), com os ganchos
    conferidos no arquivo reofuscado do jar;
-3. roda `TesteMekanism` no JDK 8 (com a mutação) e no JDK 21.
+3. roda `TesteMekanism` no JDK 21, com a mutação. O `TesteMutacao` chama o `javac` do JDK 8 como processo a parte (`-Dhoshie.javac8=<JDK 8>/bin/javac`), porque o controle compara o bytecode das variantes com o do jar, que o javac 8 gerou (decisão 51).
 
 Resultado (2026-11-22): **TODOS OS TESTES PASSARAM** em 103-109 s. **TesteMekanism 108 ok / 0 falhas
 no JDK 8** (com a mutação) e **70 ok / 0 falhas no JDK 21**; base intacta (TesteAsm 224, TesteTrava 35,

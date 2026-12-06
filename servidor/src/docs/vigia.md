@@ -246,7 +246,7 @@ concorrência e ainda não foram revistas por um terceiro agente.
 
 ## 5. Testes isolados (sem Minecraft)
 
-Um comando (JDK 8 e JDK 21; ~90 s):
+Um comando (roda no JDK 21; o JDK 8 só compila; ~90 s):
 
 ```bash
 HOSHIE_LIBS=<pasta libraries/ de um servidor> bash <workspace>/src/test/vigia/teste-vigia.bash <workspace>

@@ -51,7 +51,7 @@ correção. Os recursos de mods só se aplicam se a trava de versão bater; sen�
 
 Precisa: `git`, JDK 8, JDK 17 e JDK 21 instalados (o `buildSrc` do Crucible procura um JDK 17 sozinho). O
 JDK 8 é o compilador do jar (bytecode 52; leitura proposta da decisão 51, **ainda sem aceite do admin**: o jar fica em 52 até o 1.0 e o servidor roda no Java 21);
-os testes rodam no JDK 21 (exceção: a mutação de BetterQuesting e Mekanism roda também no JDK 8),
+os testes rodam só no JDK 21 (`JAVA21_HOME`; o `build.sh` confere antes de construir e o `test.sh` para sem ele; o JDK 8 só chama o `javac`, inclusive para as variantes da mutação de BetterQuesting e Mekanism),
 rede para os repositórios maven do Crucible. Receita completa e motivos em
 `docs/pesquisa/crucible-build.md`.
 
@@ -107,7 +107,7 @@ HOSHIE_LIBS=... HOSHIE_MODS=... servidor/test.sh <workspace> --completo   # dose
 O `test.sh` roda, nesta ordem, e conta as falhas (saída 0 = tudo passou; no fim, `N teste(s) falharam`):
 1. os testes gerais (abaixo), só no JDK 21 (o JDK 8 só compila; as baterias `mutacoes-nucleo.py` e `mutacoes-jogo.py` também rodam os testes no 21);
 2. com `HOSHIE_MODS`: `src/test/mods/*.bash` (mekanism, betterquesting, arsmagica, chromaticraft), com as
-   classes reais dos mods (BetterQuesting e Mekanism: mais uma rodada com mutação no JDK 8, porque o controle compara o bytecode do javac 8; exceção registrada); sem `HOSHIE_MODS` eles são pulados com aviso no resumo;
+   classes reais dos mods, tudo na JVM do JDK 21 (BetterQuesting e Mekanism: a mutação chama o `javac` do JDK 8 como processo a parte, porque o controle compara o bytecode das variantes com o do jar, que o javac 8 gerou); sem `HOSHIE_MODS` eles são pulados com aviso no resumo;
 3. o script de cada recurso, `src/test/<recurso>/teste-*.bash` (chunkmap, parada, vigia, medidor e os
    que vierem). No modo rápido quem aceita `--rapido` recebe a opção (menos repetições: chunkmap e
    parada); `--completo` roda tudo cheio. Cada script também roda sozinho:

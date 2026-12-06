@@ -12,12 +12,11 @@
 package hoshiestar.teste.mekanism;
 
 import hoshiestar.teste.Verifica;
+import hoshiestar.teste.mods.CompiladorJ8;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.util.Textifier;
 import org.objectweb.asm.util.TraceClassVisitor;
 
-import javax.tools.JavaCompiler;
-import javax.tools.ToolProvider;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -254,9 +253,9 @@ public final class TesteMutacao {
      */
     public static void rodar(Verifica v, Fabrica f, File fonte, File trabalho, String cp, File jarServidorSrg) throws Exception {
         String original = new String(ler(fonte), Charset.forName("UTF-8"));
-        JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
+        String javac = CompiladorJ8.achar();
         if (javac == null) {
-            v.sim(false, "mutacao: compilador Java nao disponivel (rode com um JDK)");
+            v.sim(false, "mutacao: javac do JDK 8 nao disponivel (passe -Dhoshie.javac8=<JDK 8>/bin/javac; o controle compara com o bytecode do javac 8)");
             return;
         }
         // controle: sem mutacao
@@ -380,7 +379,7 @@ public final class TesteMutacao {
     }
 
     /** Compila o fonte (nomes SRG) numa pasta nova; devolve a pasta das classes ou null. */
-    static File compilar(JavaCompiler javac, String fonte, File dir, String cp) throws Exception {
+    static File compilar(String javac, String fonte, File dir, String cp) throws Exception {
         apagar(dir);
         File src = new File(dir, "src/hoshiestar/mekanism/matriz/MatrizInducao.java");
         File cls = new File(dir, "classes");
@@ -393,7 +392,7 @@ public final class TesteMutacao {
             o.close();
         }
         ByteArrayOutputStream saida = new ByteArrayOutputStream();
-        int rc = javac.run(null, saida, saida, "-nowarn", "-encoding", "UTF-8", "-source", "1.8", "-target", "1.8",
+        int rc = CompiladorJ8.rodar(javac, saida, "-nowarn", "-encoding", "UTF-8", "-source", "1.8", "-target", "1.8",
                 "-cp", cp, "-d", cls.getPath(), src.getPath());
         if (rc != 0) {
             System.out.println(saida.toString("UTF-8"));

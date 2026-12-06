@@ -191,7 +191,7 @@ HOSHIE_LIBS=<pasta libraries/ de um servidor> bash <workspace>/src/test/medidor/
 
 O script roda com `umask 022` (o teste da pasta reserva compara "nasce fechada" com uma pasta comum) e roda
 o `TesteMedidorConfig` dentro da pasta de trabalho (o registro procura o jar antigo em `./mods`, como o
-servidor). Roda no JDK 8 e no JDK 21 (resultado da rodada de correção, 2026-11-23, os dois iguais):
+servidor). Roda no JDK 21 (resultado da rodada de correção, 2026-11-23, quando ainda rodava em JDK 8 e 21, os dois iguais):
 
 | Teste | O que prova | Resultado |
 |---|---|---|

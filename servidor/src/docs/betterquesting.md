@@ -230,9 +230,9 @@ construído** (os bytes que vão para o servidor), traduz os nomes do Minecraft 
 classpath; nenhum jar de mod entra no workspace). Minecraft/Forge são "de mentira" no diferencial
 (`src/test/mods/bq/stubs`, só os membros usados, com nomes SRG), como no harness da conferência. O script
 para se alguma fonte nossa for mais nova que o jar (testaria bytes velhos). Variáveis: `BQ_RAPIDO=1`
-(20 mil cenários), `BQ_SEM_MUTACAO=1`.
+(20 mil cenários), `BQ_SEM_MUTACAO=1`. O teste roda no JDK 21, mutação incluída; o `TesteMutacaoBQ` chama o `javac` do JDK 8 como processo a parte (`-Dhoshie.javac8=<JDK 8>/bin/javac`), porque o controle compara o bytecode das variantes com o do jar, que o javac 8 gerou (decisão 51).
 
-Resultado da última rodada (2026-11-22, depois da revisão, jar construído com os fontes do commit
+Resultado da última rodada (2026-11-22, antes da decisão 51: a mutação rodava na JVM do JDK 8, depois da revisão, jar construído com os fontes do commit
 `63604a27`; os commits seguintes só mexem em testes e neste doc): **TesteBetterQuesting 128 ok, 0 falha
 (JDK 8, com mutação) e 85 ok, 0 falha (JDK 21)**; o resto da suíte também passou (TesteAsm 224,
 TesteTrava 35, TesteLimitador 13, TesteCampoPrivado 8, TesteConfig 35, TesteMekanism 108/70, nos dois
@@ -286,7 +286,7 @@ O que cada parte prova:
    a lista viva é lida a cada decisão: T2); A, B, A no mesmo tick com B mexendo no inventário de A (T3);
    verificar com `consume`+`autoConsume` e o item presente (não pulável, nada comparado: T5); depois de
    desligado por erro, 20 ticks sem erro novo.
-4. **Mutação no código-fonte** (`TesteMutacaoBQ`, JDK 8): cada condição é tirada ou estragada no próprio
+4. **Mutação no código-fonte** (`TesteMutacaoBQ`, JVM do JDK 21; as variantes são compiladas pelo `javac` do JDK 8): cada condição é tirada ou estragada no próprio
    `FiltroInventario.java`/`GanchoBQ.java`, a classe mutante é compilada e posta na frente da do jar, e
    o diferencial (20 mil, semente 7) e os casos rodam. Controle: os fontes sem mutação, compilados do
    mesmo jeito, dão o **mesmo bytecode** do jar (instrução por instrução) e passam em tudo.

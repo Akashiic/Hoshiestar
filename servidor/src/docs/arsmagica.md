@@ -310,7 +310,7 @@ Fontes dos testes: `src/test/mods/arsmagica.bash`, `src/test/mods/am2/java/hoshi
 `src/test/mods/am2/stubs/` (só os membros, com nomes SRG, que os dois métodos usam). O script para se algum fonte
 nosso for mais novo que o jar (testaria bytes velhos).
 
-O `TesteArsMagica` roda em duas JVMs por JDK (8 e 21): a **parte verificada** (com o verificador da JVM ligado) e
+O `TesteArsMagica` roda em duas JVMs (no JDK 21; antes da decisão 51, nos JDKs 8 e 21): a **parte verificada** (com o verificador da JVM ligado) e
 o **harness** (com `-XX:-BytecodeVerificationRemote`, porque a classe reduzida cita centenas de classes que não
 há como simular; a verificação da classe inteira é da primeira parte).
 

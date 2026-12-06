@@ -62,7 +62,7 @@ mkdir -p "$OUT/ferramenta" "$OUT/srg" "$OUT/stubs" "$OUT/classes"
 # 1. tradutor notch -> SRG (o mesmo mapa que o FML usa, de dentro do jar construido)
 "$J8/bin/javac" -nowarn -encoding UTF-8 -source 1.8 -target 1.8 -cp "$CPB:$ASMC" -d "$OUT/ferramenta" \
   "$W/src/test/mods/java/hoshiestar/teste/mods/RemapeadorSrg.java"
-"$J8/bin/java" -cp "$OUT/ferramenta:$CPB:$ASMC:$LZMA" hoshiestar.teste.mods.RemapeadorSrg "$JAR" "$OUT/srg" "$JAR" "$VAN"
+"${JAVAS[0]}" -cp "$OUT/ferramenta:$CPB:$ASMC:$LZMA" hoshiestar.teste.mods.RemapeadorSrg "$JAR" "$OUT/srg" "$JAR" "$VAN"
 SRV_SRG="$OUT/srg/$(basename "${JAR%.jar}")-srg.jar"
 MC_SRG="$OUT/srg/$(basename "${VAN%.jar}")-srg.jar"
 

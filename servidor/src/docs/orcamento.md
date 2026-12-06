@@ -250,7 +250,7 @@ campo `volatile`, e pede mudanças por uma `ConcurrentLinkedQueue` que a thread 
 Nenhuma trava. Não há código de threads de região (isso é o Degrau B). Mesmo assim é o único ponto entre threads desta
 base e deve ser lido pela revisão de concorrência.
 
-## 5. Testes (`src/test/orcamento/teste-orcamento.bash`, JDK 8 e 21)
+## 5. Testes (`src/test/orcamento/teste-orcamento.bash`, roda no JDK 21; o JDK 8 só compila)
 
 `TesteRegioes` (junção, cadeia, divisão, bordas de seção e de coordenada, mais de 256 dimensões, sempre-junto, ordem dos
 chunks), `TesteRegioesObservador` (diferencial contra a regra do observador em 3000 fotos aleatórias), `TesteCadencia`

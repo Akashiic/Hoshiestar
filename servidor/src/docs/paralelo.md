@@ -280,7 +280,7 @@ if ((thr.getName().equals("Server thread")) || hoshiestar.paralelo.Paralelo.ehTh
 
 ## 5. Testes
 
-`src/test/paralelo/teste-paralelo.bash <workspace>` (roda dentro do `servidor/test.sh`), nos JDKs 8 e 21:
+`src/test/paralelo/teste-paralelo.bash <workspace>` (roda dentro do `servidor/test.sh`), no JDK 21 (o JDK 8 só compila):
 
 - `TesteRecusas`: cada recusa sozinha, faixas (limites validos e invalidos de cada chave), classes, ordem fixa dos motivos,
   desligado;
@@ -405,7 +405,7 @@ de regiao. O erro de um item nao quebra a barreira (o que fazer com ele, `ao_fal
 
 ### 6.5 Testes
 
-`teste-paralelo.bash` roda os tres nos JDKs 8 e 21. Com `--rapido` (o que o `servidor/test.sh` normal passa) a dose e curta;
+`teste-paralelo.bash` roda os tres no JDK 21. Com `--rapido` (o que o `servidor/test.sh` normal passa) a dose e curta;
 sem a opcao, os testes recebem `-Dhoshiestar.teste.completo=true`.
 
 - `TesteNucleoCasos`: casos montados, um por requisito da linha 5 do plano: estados da fase; ordem de pega; erro injetado;
@@ -447,7 +447,7 @@ da `Barreira` por reflexao (campo `trava`); se o campo mudar de nome, o caso fal
 
 Os casos nao dependem de a maquina estar folgada (80 execucoes seguidas com quatro JVMs ao mesmo tempo, nos dois JDKs,
 todas verdes). A prova dos proprios testes e por mutacao: `src/test/paralelo/mutacoes-nucleo.py <workspace>` poe 37
-defeitos no nucleo, um de cada vez numa copia das fontes, e roda os testes rapidos no JDK 8; cada defeito tem de ser
+defeitos no nucleo, um de cada vez numa copia das fontes, e roda os testes rapidos no JDK 21 (compila com o javac 8); cada defeito tem de ser
 pego (na rodada de 2026-11-27, com a suite completa rodando ao mesmo tempo na maquina, os 37 foram pegos; uma rodada
 anterior, com 32, deixou escapar uma vez `acorda_na_fase_vazia`, cujo teste lia o contador cedo demais e foi corrigido).
 Com `--sonda` roda so a `TesteNucleoSonda` contra cada defeito (o dente da sonda sozinha). Leva uns 25 a 45 minutos e nao roda dentro do `servidor/test.sh`: rode quando mexer no nucleo ou nos testes.
@@ -758,7 +758,7 @@ ultimo `injetar`.
 
 ### 9.9 Testes
 
-- `TesteJuncao` (JDK 8 e 21): mundo falso com inventarios, chao, fila de eventos com a deduplicacao do `addBlockEvent`,
+- `TesteJuncao` (JDK 21; antes da decisao 51 rodava em JDK 8 e 21): mundo falso com inventarios, chao, fila de eventos com a deduplicacao do `addBlockEvent`,
   ticks agendados com o "primeiro vence" do original e sons. Casos (molde dos casos adversarios do orcamento; cada um
   confere a contagem de itens antes e depois, nenhum tile duas vezes, nenhum adiado duas vezes): todos limpos (igual ao
   tick em serie); deduplicacao; lote sujo antes da fase; tile quebrado depois do despacho; invalido sem sujar; tile
@@ -1017,7 +1017,7 @@ monitor declarado.
 
 ### 10.9 Testes
 
-- `TesteFaseParalela` (sem Minecraft; JDK 8 e 21; dose curta com `--rapido`): os casos do nucleo do passo 5 repetidos com
+- `TesteFaseParalela` (sem Minecraft; JDK 21 (antes da decisao 51, JDK 8 e 21); dose curta com `--rapido`): os casos do nucleo do passo 5 repetidos com
   `FaseParalela`, `Lote`, `Juncao` e `Guardas`, com um jogo falso atras da interface `Jogo`. As chamadas as guardas sao
   feitas como os patches fazem (a guarda e, se ela mandar, o pedido com "o metodo original"). Casos: fase vazia (nenhuma
   thread acordada, vez do orcamento fechada, marca do vigia); cada tile exatamente uma vez com 1 a 4 threads (ordem
