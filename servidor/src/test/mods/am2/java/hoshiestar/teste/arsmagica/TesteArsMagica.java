@@ -360,9 +360,10 @@ public final class TesteArsMagica {
         v.sim(lista.size() == 2 && lista.get(0).estado() == Correcao.Estado.DESLIGADA && lista.get(1).estado() == Correcao.Estado.DESLIGADA,
                 "registro: duas correcoes (varredura e DiluteTime), ambas desligadas");
         for (Correcao k : lista) {
-            v.sim(k.trava.aceitos().contains(ArsMagica.SHA_EVENTOS) && k.classe().equals(AM), "trava: " + AM + " com o SHA-256 do AM2.5-LTS-1.6.11-LE-CR40");
+            v.sim(k.trava.aceitos().contains(ArsMagica.SHA_EVENTOS) && k.trava.aceitos().contains(ArsMagica.SHA_EVENTOS_CR46) && k.classe().equals(AM), "trava: " + AM + " com os SHA-256 do AM2.5-LTS-1.6.11-LE-CR40 e do CR-46");
         }
-        v.igual("270c2ddf51bada28728b0f7eaa5ea7bc0f7d8248a0db3042f254c1f4155d04c3", HashClasse.sha256(amb.originais), "o AMEventHandler do jar tem o hash da trava");
+        String hashJar = HashClasse.sha256(amb.originais);
+        v.sim(hashJar.equals(ArsMagica.SHA_EVENTOS) || hashJar.equals(ArsMagica.SHA_EVENTOS_CR46), "o AMEventHandler do jar tem um dos hashes da trava (CR40 ou CR-46): " + hashJar);
         cfg.arsmagica_varredura = true;
         Recursos.limparParaTeste();
         cs = Correcoes.novoParaTeste();
@@ -979,7 +980,7 @@ public final class TesteArsMagica {
     /** Um class loader com a transformacao feita com os GANCHOS ERRADOS (modo 1 a 4 de GanchoErrado). {@code aplicou[0]} diz se a classe mudou. */
     static CarregadorMods novoErrado(final Amb amb, final int modo, final boolean[] aplicou) throws Exception {
         final Correcoes errada = Correcoes.novoParaTeste();
-        errada.adicionar(Correcao.nova("arsmagica", "gancho errado " + modo, Trava.de(AM, ArsMagica.SHA_EVENTOS), true, new Correcao.Transformacao() {
+        errada.adicionar(Correcao.nova("arsmagica", "gancho errado " + modo, Trava.de(AM, ArsMagica.SHA_EVENTOS, ArsMagica.SHA_EVENTOS_CR46), true, new Correcao.Transformacao() {
             public void aplicar(ClassNode cn, ResolvedorDeGanchos r) throws PadraoNaoEncontrado {
                 String errado = "hoshiestar/teste/arsmagica/mundo/GanchoErrado";
                 Asm.envolverChamada(cn, JOGADOR, DESC_JOGADOR, Chamada.de("net/minecraftforge/common/DimensionManager", "getWorlds", "()[Lnet/minecraft/world/WorldServer;"), 0, 1,
@@ -1184,7 +1185,7 @@ public final class TesteArsMagica {
     /** O mesmo registro de correcoes, mas com o formato 3 COMUM (sem protecao): so o controle do teste. */
     static Correcoes correcoesSemProtecao() {
         Correcoes c = Correcoes.novoParaTeste();
-        c.adicionar(Correcao.nova("arsmagica", "controle sem protecao", Trava.de(AM, ArsMagica.SHA_EVENTOS), true, new Correcao.Transformacao() {
+        c.adicionar(Correcao.nova("arsmagica", "controle sem protecao", Trava.de(AM, ArsMagica.SHA_EVENTOS, ArsMagica.SHA_EVENTOS_CR46), true, new Correcao.Transformacao() {
             public void aplicar(ClassNode cn, ResolvedorDeGanchos r) throws PadraoNaoEncontrado {
                 Asm.envolverChamada(cn, JOGADOR, DESC_JOGADOR, Chamada.de("net/minecraftforge/common/DimensionManager", "getWorlds", "()[Lnet/minecraft/world/WorldServer;"), 0, 1,
                         Gancho.de(GANCHO, "varrerMundos"), Gancho.de(GANCHO, "semMundos"), r);

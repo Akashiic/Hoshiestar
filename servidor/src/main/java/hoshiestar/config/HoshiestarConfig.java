@@ -238,7 +238,7 @@ public final class HoshiestarConfig extends YamlConfig {
         "  desligado = Ars Magica original (a classe do mod nem e alterada);",
         "  ligado    = pula a varredura SO quando nenhuma entidade esta acelerada (o mapa de aceleradas do AM2",
         "              esta vazio, e a varredura nao teria nada a fazer); com alguma acelerada, roda o original inteiro.",
-        "So vale com AM2.5-LTS-1.6.11-LE-CR40 (trava de versao); com outro jar fica desligado sozinho."})
+        "So vale com AM2.5-LTS-1.6.11-LE-CR40 ou CR-46 (trava de versao); com outro jar fica desligado sozinho."})
     public boolean arsmagica_varredura = false;
 
     @Comments({"Ars Magica 2, checagem do 'DiluteTime' em toda entidade viva (item 1.F; cerca de 0,35% do tick, ESTIMADO a partir de um perfil: nao e medicao).",
@@ -247,7 +247,7 @@ public final class HoshiestarConfig extends YamlConfig {
         "  desligado = Ars Magica original (a classe do mod nem e alterada);",
         "  ligado    = pula a consulta SO quando nenhuma entidade esta retardada (mapa de retardadas vazio, e o",
         "              resultado do AM2 seria o mesmo); com alguma retardada, roda o original inteiro.",
-        "So vale com AM2.5-LTS-1.6.11-LE-CR40 (trava de versao); com outro jar fica desligado sozinho."})
+        "So vale com AM2.5-LTS-1.6.11-LE-CR40 ou CR-46 (trava de versao); com outro jar fica desligado sozinho."})
     public boolean arsmagica_diluicao = false;
 
     @Comments({"De quantos em quantos minutos escrever no log uma linha com quantas chamadas foram puladas e quantas nao",

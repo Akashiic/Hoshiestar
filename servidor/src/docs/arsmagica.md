@@ -85,14 +85,16 @@ Exemplo da linha de estatística (formato real do código):
 ## 3. O que muda na classe do AM2
 
 Alvo: `am2.AMEventHandler` do `AM2.5-LTS-1.6.11-LE-CR40.jar` (SHA-256 do jar
-`5cdd7170b82323a2e8be4cc0018597dae2379771ea33b52fbbab0fd0dd77af32`).
+`5cdd7170b82323a2e8be4cc0018597dae2379771ea33b52fbbab0fd0dd77af32`) ou do `AM2.5-LTS-1.6.11-LE-CR-46.jar` (SHA-256 do jar
+`dd73e5a716cf1bfd6d1db7e0767097b3be5b693ac411499d00ac00a151dc4cc6`) (a trava aceita os dois; no CR-46 os dois métodos alterados são iguais instrução por instrução).
 
 | Trava | SHA-256 de `am2/AMEventHandler.class` |
 |---|---|
 | AM2.5-LTS-1.6.11-LE-CR40 | `270c2ddf51bada28728b0f7eaa5ea7bc0f7d8248a0db3042f254c1f4155d04c3` |
+| AM2.5-LTS-1.6.11-LE-CR-46 | `618937eb574467ebbe833eb3db6bfe2fc22480e1c7977c2e9d9f07108f83f8ce` |
 
-Conferido: o mesmo hash nos jars de `server-orig/mods` e `server-test3/mods`. Classe Java 8 (versão 52), 41
-métodos, 61.829 bytes. Hash diferente (outra versão do AM2) = nenhuma das duas correções entra, o motivo e o
+Conferido (CR40): o mesmo hash nos jars de `server-orig/mods` e `server-test3/mods`; classe Java 8 (versão 52),
+41 métodos, 61.829 bytes. CR-46 (lista TEOF-6.8, `base-68/mods`): classe Java 8, 41 métodos, 60.758 bytes. Hash diferente (outra versão do AM2) = nenhuma das duas correções entra, o motivo e o
 hash visto vão para o log e para `hoshie status`.
 
 Duas correções (uma por interruptor), cada uma atômica (ou entram todas as trocas dela, ou nenhuma):

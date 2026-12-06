@@ -32,8 +32,14 @@ J8="${JAVA8_HOME:-/usr/lib/jvm/java-8-openjdk-amd64}"
 
 um() { # primeiro arquivo que casa; erro se nenhum
   local achado
-  achado="$(find "$1" -name "$2" -type f 2>/dev/null | sort | head -1 || true)"
-  [[ -n "$achado" ]] || { echo "[arsmagica] ERRO: $2 nao encontrado em $1" >&2; exit 2; }
+  local todos n
+  todos="$(find "$1" -name "$2" -type f 2>/dev/null | sort || true)"
+  n="$(printf '%s' "$todos" | grep -c . || true)"
+  [[ "$n" -ge 1 ]] || { echo "[arsmagica] ERRO: $2 nao encontrado em $1" >&2; exit 2; }
+  if [[ "${3:-}" == 1 && "$n" -gt 1 ]]; then
+    echo "[arsmagica] ERRO: mais de um $2 em $1 (deixe so um por pasta):" >&2; echo "$todos" >&2; exit 2
+  fi
+  achado="$(printf '%s\n' "$todos" | head -1)"
   echo "$achado"
 }
 
@@ -41,8 +47,8 @@ JAR="$(ls -t "$W"/build/distributions/Hoshiestar-*-server.jar 2>/dev/null | head
 [[ -n "$JAR" ]] || { echo "[arsmagica] ERRO: jar construido nao encontrado; rode servidor/build.sh --rapido $W --mods <mods/>" >&2; exit 2; }
 NOVOS="$(find "$W/src/main/java/hoshiestar" "$W/src/mods/java" -name '*.java' -newer "$JAR" 2>/dev/null | head -3 || true)"
 [[ -z "$NOVOS" ]] || { echo "[arsmagica] ERRO: o jar $JAR e mais velho que fontes nossas (ex.: $NOVOS); construa de novo" >&2; exit 2; }
-AM2="$(um "$HOSHIE_MODS" 'AM2.5-LTS-1.6.11-LE-CR40.jar')"
-AM2PG="$(um "$HOSHIE_MODS" 'AM2PlayGround-Beta-0.12.1-CR2.jar')"
+AM2="$(um "$HOSHIE_MODS" 'AM2.5-LTS-1.6.11-LE-CR*.jar' 1)"
+AM2PG="$(um "$HOSHIE_MODS" 'AM2PlayGround-Beta-0.12.1-CR*.jar' 1)"
 VAN="$(find "$HOSHIE_LIBS" -path '*net/minecraft/server/1.7.10/server-1.7.10.jar' -type f | head -1)"
 [[ -n "$VAN" ]] || { echo "[arsmagica] ERRO: server-1.7.10.jar (vanilla) nao encontrado em $HOSHIE_LIBS" >&2; exit 2; }
 LZMA="$(um "$HOSHIE_LIBS" 'lzma-0.0.1.jar')"

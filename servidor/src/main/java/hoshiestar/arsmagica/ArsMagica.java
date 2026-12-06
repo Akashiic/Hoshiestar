@@ -68,6 +68,9 @@ public final class ArsMagica {
     /** SHA-256 de am2/AMEventHandler.class em AM2.5-LTS-1.6.11-LE-CR40.jar. */
     public static final String SHA_EVENTOS = "270c2ddf51bada28728b0f7eaa5ea7bc0f7d8248a0db3042f254c1f4155d04c3";
 
+    /** SHA-256 de am2/AMEventHandler.class em AM2.5-LTS-1.6.11-LE-CR-46.jar (os dois metodos alterados sao iguais ao CR40). */
+    public static final String SHA_EVENTOS_CR46 = "618937eb574467ebbe833eb3db6bfe2fc22480e1c7977c2e9d9f07108f83f8ce";
+
     /** Classe dos ganchos (src/mods/java). */
     public static final String GANCHO = "hoshiestar/arsmagica/atalho/GanchoAM2";
 
@@ -117,14 +120,14 @@ public final class ArsMagica {
                     }
                 });
         Correcao f1 = Correcao.nova(ID, "pula a varredura de todos os mundos em HandlePlayerSpellExtendedProperties com o mapa de aceleradas vazio",
-                Trava.de(CLASSE, SHA_EVENTOS), cfg.arsmagica_varredura, new Correcao.Transformacao() {
+                Trava.de(CLASSE, SHA_EVENTOS, SHA_EVENTOS_CR46), cfg.arsmagica_varredura, new Correcao.Transformacao() {
                     @Override
                     public void aplicar(ClassNode classe, ResolvedorDeGanchos ganchos) throws PadraoNaoEncontrado {
                         transformarVarredura(classe, ganchos);
                     }
                 });
         Correcao f2 = Correcao.nova(ID, "pula a consulta do DiluteTime em onEntityLiving com o mapa de retardadas vazio",
-                Trava.de(CLASSE, SHA_EVENTOS), cfg.arsmagica_diluicao, new Correcao.Transformacao() {
+                Trava.de(CLASSE, SHA_EVENTOS, SHA_EVENTOS_CR46), cfg.arsmagica_diluicao, new Correcao.Transformacao() {
                     @Override
                     public void aplicar(ClassNode classe, ResolvedorDeGanchos ganchos) throws PadraoNaoEncontrado {
                         transformarDiluicao(classe, ganchos);
