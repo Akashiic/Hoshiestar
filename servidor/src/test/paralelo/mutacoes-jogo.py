@@ -27,7 +27,11 @@ W, LIBS, OUT = sys.argv[1], sys.argv[2], os.path.abspath(sys.argv[3])
 FILTRO = sys.argv[4] if len(sys.argv) > 4 else ""
 B = W + "/eclipse/cauldron/build/classes/java/main"
 SRC = W + "/src/main/java/hoshiestar/paralelo/"
-J8 = os.environ.get("JAVA8_HOME", "/usr/lib/jvm/java-8-openjdk-amd64") + "/bin/"
+J8 = os.environ.get("JAVA8_HOME", "/usr/lib/jvm/java-8-openjdk-amd64") + "/bin/"  # so o javac
+# Hoshiestar (decisao 51): os testes rodam no JDK 21 (o servidor roda no 21); o javac 8 so compila
+J21 = os.environ.get("JAVA21_HOME", "/usr/lib/jvm/java-21-openjdk-amd64") + "/bin/"
+if not os.path.exists(J21 + "java"):
+    sys.exit("falta o JDK 21: " + J21 + "java")
 LIB = ":".join(sorted(glob.glob(LIBS + "/**/*.jar", recursive=True)))
 
 M = [
@@ -123,7 +127,7 @@ M = [
 
 def rodar(cp, classe, arg, cwd, jopt=None, limite=120):
     try:
-        t = subprocess.run([J8 + "java"] + (jopt or []) + ["-cp", cp, "hoshiestar.paralelo." + classe] + arg, capture_output=True, text=True, timeout=limite, cwd=cwd)
+        t = subprocess.run([J21 + "java"] + (jopt or []) + ["-cp", cp, "hoshiestar.paralelo." + classe] + arg, capture_output=True, text=True, timeout=limite, cwd=cwd)
         falhas = [l.strip() for l in (t.stdout + t.stderr).splitlines() if l.strip().startswith("FALHA")]
         return t.returncode != 0, falhas
     except subprocess.TimeoutExpired:

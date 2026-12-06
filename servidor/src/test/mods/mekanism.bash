@@ -57,19 +57,25 @@ MC_SRG="$OUT/srg/$(basename "${VAN%.jar}")-srg.jar"
   -cp "$MC_SRG:$SRV_SRG:$MEK:$IC2:$VAN:$CPB:$ASMC:$LZMA" -d "$OUT/classes" \
   $(find "$W/src/test/mods/java" -name '*.java' | sort) "$W/src/test/java/hoshiestar/teste/Verifica.java"
 
-# 3. roda em cada JDK; no primeiro (o JDK 8), tambem a mutacao no codigo-fonte da logica (TesteMutacao:
+# 3. roda no JDK 21 (JAVAS); a mutacao no codigo-fonte da logica (TesteMutacao, na JVM do JDK 8, ver abaixo:
 #    cada protecao tirada do MatrizInducao.java do workspace, compilada com os nomes de tempo de execucao)
 falhas=0
-primeiro=1
 for java in "${JAVAS[@]}"; do
   MUT=()
-  if [[ $primeiro -eq 1 && -z "${MEK_SEM_MUTACAO:-}" ]]; then
-    MUT=("fonte=$W/src/mods/java/hoshiestar/mekanism/matriz/MatrizInducao.java" "cpmut=$MC_SRG:$SRV_SRG:$MEK:$IC2:$VAN:$CPB:$ASMC")
-  fi
-  primeiro=0
   if "$java" -cp "$OUT/classes:$SRV_SRG:$CPB:$ASMC:$LZMA" hoshiestar.teste.mekanism.TesteMekanism \
       "$JAR" "$OUT/srg" "$MEK" "$IC2" "$VAN" "$OUT/classes" ${MEK_RAPIDO:+rapido} "${MUT[@]}"; then :; else
     falhas=$((falhas + 1)); echo "[mekanism] FALHOU em $java"
   fi
 done
+# Hoshiestar (decisao 51, EXCECAO registrada): o controle da mutacao compara o bytecode compilado aqui (javax.tools da
+# JVM que roda) com o do jar (javac 8); com o javac 21 o controle falha. Por isso esta rodada (teste inteiro + mutacao)
+# roda tambem na JVM do JDK 8, alem da rodada acima no 21. Sair daqui exige o controle comparar so a logica (pendencia).
+if [[ -z "${MEK_SEM_MUTACAO:-}" ]]; then
+  java="$J8/bin/java"
+  MUT=("fonte=$W/src/mods/java/hoshiestar/mekanism/matriz/MatrizInducao.java" "cpmut=$MC_SRG:$SRV_SRG:$MEK:$IC2:$VAN:$CPB:$ASMC")
+  if "$java" -cp "$OUT/classes:$SRV_SRG:$CPB:$ASMC:$LZMA" hoshiestar.teste.mekanism.TesteMekanism \
+      "$JAR" "$OUT/srg" "$MEK" "$IC2" "$VAN" "$OUT/classes" ${MEK_RAPIDO:+rapido} "${MUT[@]}"; then :; else
+    falhas=$((falhas + 1)); echo "[mekanism] FALHOU em $java (mutacao)"
+  fi
+fi
 [[ $falhas -eq 0 ]]

@@ -8,7 +8,7 @@
 # src/main/java, e o pacote hoshiestar/parada nao esta nela. Extensao .bash porque o .gitignore do
 # upstream ignora *.sh.
 #
-# O que roda (JDK 8 e JDK 21):
+# O que roda (JDK 21; o JDK 8 so compila):
 #   1. TesteParadaConfig: chaves parada.* no hoshiestar.yml e registro;
 #   2. TesteParadaMaquina: cenarios com threads de verdade (stop normal, SIGTERM saudavel, controle com o
 #      interruptor desligado, servidor travado, excecao no salvamento cedo e tarde, outra thread salvando,
@@ -76,8 +76,9 @@ rodar() {
   local java="$1" classe="$2"; shift 2
   if "$java" -cp "$OUT/parada-classes:$CP" "$classe" "$@"; then :; else falhas=$((falhas + 1)); echo "[parada] FALHOU: $classe ($java)"; fi
 }
-JDKS=("$J8/bin/java")
-if [[ -x "$J21/bin/java" ]]; then JDKS+=("$J21/bin/java"); else echo "[parada] AVISO: JDK 21 nao encontrado em $J21; rodando so no 8"; fi
+# Hoshiestar: testes rodam so no JDK 21 (o servidor roda no 21); o JDK 8 fica so como compilador (javac).
+[[ -x "$J21/bin/java" ]] || { echo "ERRO: JDK 21 nao encontrado em $J21 (defina JAVA21_HOME)" >&2; exit 2; }
+JDKS=("$J21/bin/java")
 for java in "${JDKS[@]}"; do
   rm -rf "$OUT/parada-config"; rodar "$java" hoshiestar.teste.parada.TesteParadaConfig "$OUT/parada-config"
   rodar "$java" hoshiestar.teste.parada.TesteParadaMaquina

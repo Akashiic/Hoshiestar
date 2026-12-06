@@ -21,7 +21,9 @@
 #                             build completo; o incremental pode mudar nomes de depuracao)
 #   --sem-testes              nao roda servidor/test.sh no fim
 #
-# Precisa de: git, JDK 8 (JAVA8_HOME, padrao /usr/lib/jvm/java-8-openjdk-amd64) e JDK 17 instalado
+# Precisa de: git, JDK 8 (JAVA8_HOME, padrao /usr/lib/jvm/java-8-openjdk-amd64; e o compilador do jar:
+# bytecode 52, e o Pack200 do ClassPatchManager/genBinPatches so existe no 8; o servidor RODA no Java 21,
+# decisao 51, na leitura proposta "bytecode 52 ate o 1.0", ainda sem aceite do admin) e JDK 17 instalado
 # (o buildSrc do Crucible procura um JDK 17 sozinho), rede para os repositorios maven do Crucible.
 # Nada e editado a mao: os patches entram com "git am" e os arquivos novos sao copiados de servidor/src.
 # Saida: build/distributions/Hoshiestar-1.7.10-<versao>-server.jar dentro do workspace.

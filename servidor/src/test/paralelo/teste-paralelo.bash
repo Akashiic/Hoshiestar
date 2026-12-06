@@ -13,7 +13,7 @@
 # pacote hoshiestar/paralelo nao esta nela (o mesmo caso do vigia, do medidor e do orcamento). Extensao .bash porque o
 # .gitignore do upstream ignora *.sh.
 #
-# O que roda (JDK 8 e JDK 21), sem Minecraft:
+# O que roda (JDK 21; o JDK 8 so compila), sem Minecraft:
 #   1. TesteRecusas: cada recusa da secao 10 e da secao 7 do plano como funcao pura (orcamento desligado, parada, H01 no modo
 #      paralelo, dimensao, classe fora da lista, world.rand, distancia de simulacao, observador, firewall, sem veredito),
 #      as faixas dos valores, a ordem fixa dos motivos, o desligado;
@@ -122,8 +122,9 @@ rodar() {
   if "$java" ${JOPT:-} -cp "$OUT/paralelo-classes:$CP" "$classe" "$@"; then :; else falhas=$((falhas + 1)); echo "[paralelo] FALHOU: $classe ($java)"; fi
   echo "[paralelo] $classe ($java): $((SECONDS - t0)) s"
 }
-JDKS=("$J8/bin/java")
-if [[ -x "$J21/bin/java" ]]; then JDKS+=("$J21/bin/java"); else echo "[paralelo] AVISO: JDK 21 nao encontrado em $J21; rodando so no 8"; fi
+# Hoshiestar: testes rodam so no JDK 21 (o servidor roda no 21); o JDK 8 fica so como compilador (javac).
+[[ -x "$J21/bin/java" ]] || { echo "ERRO: JDK 21 nao encontrado em $J21 (defina JAVA21_HOME)" >&2; exit 2; }
+JDKS=("$J21/bin/java")
 CLASSES_BUILD="$W/eclipse/cauldron/build/classes/java/main"
 # passo 4 (revisao, I1): testes dos adaptadores do jogo, contra as classes do build rapido e as bibliotecas do servidor
 JOGO=""

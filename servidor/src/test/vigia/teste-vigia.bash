@@ -8,7 +8,7 @@
 # src/main/java, e o pacote hoshiestar/vigia nao esta nela. Extensao .bash porque o .gitignore do
 # upstream ignora *.sh.
 #
-# O que roda (JDK 8 e JDK 21), sempre com o MESMO codigo que roda no servidor (Marcas, NucleoVigia,
+# O que roda (JDK 21; o JDK 8 so compila), sempre com o MESMO codigo que roda no servidor (Marcas, NucleoVigia,
 # LimiteDeRelatorios, IndiceDeJars, CamposNumericos, SaidaEmArquivo, Vigia), sem Minecraft, com uma
 # "thread do servidor" falsa de verdade que faz ticks (Relogio.ticks++, Marcas.inicioTick/fimTick):
 #   1. TesteVigiaConfig: chaves vigia.* no hoshiestar.yml, registro, valores fora da faixa, e uma JVM
@@ -66,8 +66,9 @@ rodar() {
   local java="$1" classe="$2"; shift 2
   if "$java" -cp "$OUT/vigia-classes:$CP" "$classe" "$@"; then :; else falhas=$((falhas + 1)); echo "[vigia] FALHOU: $classe ($java)"; fi
 }
-JDKS=("$J8/bin/java")
-if [[ -x "$J21/bin/java" ]]; then JDKS+=("$J21/bin/java"); else echo "[vigia] AVISO: JDK 21 nao encontrado em $J21; rodando so no 8"; fi
+# Hoshiestar: testes rodam so no JDK 21 (o servidor roda no 21); o JDK 8 fica so como compilador (javac).
+[[ -x "$J21/bin/java" ]] || { echo "ERRO: JDK 21 nao encontrado em $J21 (defina JAVA21_HOME)" >&2; exit 2; }
+JDKS=("$J21/bin/java")
 for java in "${JDKS[@]}"; do
   rm -rf "$OUT/vigia-config"; rodar "$java" hoshiestar.teste.vigia.TesteVigiaConfig "$OUT/vigia-config" "$OUT/vigia-classes:$CP"
   rm -rf "$OUT/vigia-indice"; rodar "$java" hoshiestar.teste.vigia.TesteVigiaIndice "$OUT/vigia-indice"

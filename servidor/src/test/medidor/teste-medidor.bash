@@ -8,7 +8,7 @@
 # src/main/java, e o pacote hoshiestar/medidor nao esta nela (o mesmo caso do vigia). Extensao .bash porque o
 # .gitignore do upstream ignora *.sh.
 #
-# O que roda (JDK 8 e JDK 21), sempre com o MESMO codigo que roda no servidor (Medidor, Coleta, TabelaLong,
+# O que roda (JDK 21; o JDK 8 so compila), sempre com o MESMO codigo que roda no servidor (Medidor, Coleta, TabelaLong,
 # Relatorio, Jogo, RegistroMedidor, vigia.Marcas), sem Minecraft:
 #   1. TesteMedidorConfig: chave medidor.habilitado (padrao true; false recusa o comando), registro e status;
 #   2. TesteMedidor: TabelaLong, chaves, Coleta, argumentos do 'hoshie medir', contagem exata N x ticks por
@@ -72,8 +72,9 @@ rodar() {
   local java="$1" classe="$2"; shift 2
   if "$java" -cp "$OUT/medidor-classes:$CP" "$classe" "$@"; then :; else falhas=$((falhas + 1)); echo "[medidor] FALHOU: $classe ($java)"; fi
 }
-JDKS=("$J8/bin/java")
-if [[ -x "$J21/bin/java" ]]; then JDKS+=("$J21/bin/java"); else echo "[medidor] AVISO: JDK 21 nao encontrado em $J21; rodando so no 8"; fi
+# Hoshiestar: testes rodam so no JDK 21 (o servidor roda no 21); o JDK 8 fica so como compilador (javac).
+[[ -x "$J21/bin/java" ]] || { echo "ERRO: JDK 21 nao encontrado em $J21 (defina JAVA21_HOME)" >&2; exit 2; }
+JDKS=("$J21/bin/java")
 CLASSES_BUILD="$W/eclipse/cauldron/build/classes/java/main"
 for java in "${JDKS[@]}"; do
   # dentro da pasta de trabalho: o registro procura o jar do mod antigo em ./mods, como o servidor faz

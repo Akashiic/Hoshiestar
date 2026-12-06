@@ -49,7 +49,9 @@ correção. Os recursos de mods só se aplicam se a trava de versão bater; sen�
 
 ## 1. Construir
 
-Precisa: `git`, JDK 8 e JDK 17 instalados (o `buildSrc` do Crucible procura um JDK 17 sozinho),
+Precisa: `git`, JDK 8, JDK 17 e JDK 21 instalados (o `buildSrc` do Crucible procura um JDK 17 sozinho). O
+JDK 8 é o compilador do jar (bytecode 52; leitura proposta da decisão 51, **ainda sem aceite do admin**: o jar fica em 52 até o 1.0 e o servidor roda no Java 21);
+os testes rodam no JDK 21 (exceção: a mutação de BetterQuesting e Mekanism roda também no JDK 8),
 rede para os repositórios maven do Crucible. Receita completa e motivos em
 `docs/pesquisa/crucible-build.md`.
 
@@ -103,9 +105,9 @@ HOSHIE_LIBS=... HOSHIE_MODS=... servidor/test.sh <workspace> --completo   # dose
 ```
 
 O `test.sh` roda, nesta ordem, e conta as falhas (saída 0 = tudo passou; no fim, `N teste(s) falharam`):
-1. os testes gerais (abaixo), no JDK 8 e no 21;
+1. os testes gerais (abaixo), só no JDK 21 (o JDK 8 só compila; as baterias `mutacoes-nucleo.py` e `mutacoes-jogo.py` também rodam os testes no 21);
 2. com `HOSHIE_MODS`: `src/test/mods/*.bash` (mekanism, betterquesting, arsmagica, chromaticraft), com as
-   classes reais dos mods; sem `HOSHIE_MODS` eles são pulados com aviso no resumo;
+   classes reais dos mods (BetterQuesting e Mekanism: mais uma rodada com mutação no JDK 8, porque o controle compara o bytecode do javac 8; exceção registrada); sem `HOSHIE_MODS` eles são pulados com aviso no resumo;
 3. o script de cada recurso, `src/test/<recurso>/teste-*.bash` (chunkmap, parada, vigia, medidor e os
    que vierem). No modo rápido quem aceita `--rapido` recebe a opção (menos repetições: chunkmap e
    parada); `--completo` roda tudo cheio. Cada script também roda sozinho:
@@ -117,7 +119,7 @@ na exportação (use `.bash`). `HOSHIE_SAIDA=<pasta>` guarda a saída (padrão: 
 Testes gerais: compila a classe de exemplo `src/test/amostras/amostra/Alvo.java` para **Java 6, 7 e 8**, aplica cada
 formato de correção, passa o resultado pelo `CheckClassAdapter` do ASM e depois **carrega e executa**
 a classe num class loader de teste (o verificador da própria JVM confere os quadros de pilha). Roda
-tudo no JDK 8 e no JDK 21. Testes: `TesteAsm` (formatos 1 a 3, as variantes protegidas dos formatos 1
+tudo no JDK 21 (a rodada em JDK 8 saiu na decisão 51). Testes: `TesteAsm` (formatos 1 a 3, as variantes protegidas dos formatos 1
 e 3, e falha fechada), `TesteTrava`
 (trava, registro de correções, transformador, `HashClasse`), `TesteCampoPrivado` (formato 4),
 `TesteLimitador`, `TesteConfig` (hoshiestar.yml ausente, válido e completo sem regravar, item

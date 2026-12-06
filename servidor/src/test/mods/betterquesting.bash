@@ -67,18 +67,24 @@ MC_SRG="$OUT/srg/$(basename "${VAN%.jar}")-srg.jar"
   "$W/src/test/mods/java/hoshiestar/teste/mods/RemapeadorSrg.java" \
   "$W/src/test/java/hoshiestar/teste/Verifica.java"
 
-# 4. roda em cada JDK; no primeiro (o JDK 8), tambem a mutacao no codigo-fonte do filtro
+# 4. roda no JDK 21 (JAVAS); a mutacao no codigo-fonte do filtro roda a parte, na JVM do JDK 8 (ver abaixo)
 falhas=0
-primeiro=1
 for java in "${JAVAS[@]}"; do
   MUT=()
-  if [[ $primeiro -eq 1 && -z "${BQ_SEM_MUTACAO:-}" ]]; then
-    MUT=("fonte=$W/src/mods/java/hoshiestar/betterquesting/filtro" "cpmut=$MC_SRG:$SRV_SRG:$BQ:$VAN:$CPB:$ASMC")
-  fi
-  primeiro=0
   if "$java" -cp "$OUT/classes:$SRV_SRG:$CPB:$ASMC:$LZMA" hoshiestar.teste.betterquesting.TesteBetterQuesting \
       "$JAR" "$OUT/srg" "$BQ" "$VAN" "$OUT/classes" "$OUT/stubs" ${BQ_RAPIDO:+rapido} "${MUT[@]}"; then :; else
     falhas=$((falhas + 1)); echo "[betterquesting] FALHOU em $java"
   fi
 done
+# Hoshiestar (decisao 51, EXCECAO registrada): o controle da mutacao compara o bytecode compilado aqui (javax.tools da
+# JVM que roda) com o do jar (javac 8); com o javac 21 o controle falha. Por isso esta rodada (teste inteiro + mutacao)
+# roda tambem na JVM do JDK 8, alem da rodada acima no 21. Sair daqui exige o controle comparar so a logica (pendencia).
+if [[ -z "${BQ_SEM_MUTACAO:-}" ]]; then
+  java="$J8/bin/java"
+  MUT=("fonte=$W/src/mods/java/hoshiestar/betterquesting/filtro" "cpmut=$MC_SRG:$SRV_SRG:$BQ:$VAN:$CPB:$ASMC")
+  if "$java" -cp "$OUT/classes:$SRV_SRG:$CPB:$ASMC:$LZMA" hoshiestar.teste.betterquesting.TesteBetterQuesting \
+      "$JAR" "$OUT/srg" "$BQ" "$VAN" "$OUT/classes" "$OUT/stubs" ${BQ_RAPIDO:+rapido} "${MUT[@]}"; then :; else
+    falhas=$((falhas + 1)); echo "[betterquesting] FALHOU em $java (mutacao)"
+  fi
+fi
 [[ $falhas -eq 0 ]]

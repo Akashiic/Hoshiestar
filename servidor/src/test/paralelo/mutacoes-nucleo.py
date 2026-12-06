@@ -5,7 +5,7 @@
 #   HOSHIE_LIBS=<pasta libraries/ de um servidor> python3 <workspace>/src/test/paralelo/mutacoes-nucleo.py <workspace> [--sonda] [nome...]
 #
 # Para cada defeito da tabela M (ou so para os nomes dados), copia as fontes do nucleo para uma pasta de trabalho, aplica
-# UM defeito, compila com os testes e roda TesteNucleoCasos e TesteNucleoCarga na dose rapida, no JDK 8; se nenhum dos dois
+# UM defeito, compila com os testes e roda TesteNucleoCasos e TesteNucleoCarga na dose rapida, no JDK 21 (decisao 51; compila com o javac 8); se nenhum dos dois
 # pegar, roda tambem a sonda de instante sorteado (TesteNucleoSonda). Cada defeito tem de ser PEGO: algum teste falha, ou
 # trava e o vigia do teste derruba a JVM. "SOBREVIVEU" quer dizer que falta teste.
 # Com --sonda roda SO a TesteNucleoSonda contra cada defeito: mede o dente da sonda sozinha. Ela nao tem de pegar todos
@@ -14,7 +14,7 @@
 # Nada no workspace e alterado. Leva de 20 s a alguns minutos por defeito (os que travam esperam o vigia).
 # Saida 0 = todos pegos. Nao roda dentro do servidor/test.sh (e lento); rode quando mexer no nucleo ou nos testes dele.
 #
-# Variaveis: JAVA8_HOME (padrao /usr/lib/jvm/java-8-openjdk-amd64), HOSHIE_LIBS, HOSHIE_SAIDA (pasta de trabalho; padrao:
+# Variaveis: JAVA8_HOME (javac), JAVA21_HOME (roda os testes), HOSHIE_LIBS, HOSHIE_SAIDA (pasta de trabalho; padrao:
 # uma pasta temporaria nova).
 import glob
 import os
@@ -156,7 +156,8 @@ def jar_de(nome):
     sys.exit('ERRO: jar %s nao encontrado (defina HOSHIE_LIBS=<pasta libraries/ de um servidor>)' % nome)
 
 
-def rodar(w, saida, j8, cp, nome, so_sonda):
+def rodar(w, saida, j8, cp, nome, so_sonda, j21=None):
+    j21 = j21 or j8  # Hoshiestar (decisao 51): compila com o javac 8 (j8), roda os testes no JDK 21 (j21)
     arq, de, para, oque = M[nome]
     src = os.path.join(w, 'src/main/java/hoshiestar/paralelo')
     tst = os.path.join(w, 'src/test/paralelo/java/hoshiestar/paralelo')
@@ -188,7 +189,7 @@ def rodar(w, saida, j8, cp, nome, so_sonda):
         if t == SONDA and pegou:
             break
         try:
-            r = subprocess.run([os.path.join(j8, 'bin/java'), '-cp', os.path.join(d, 'cls'), 'hoshiestar.paralelo.' + t],
+            r = subprocess.run([os.path.join(j21, 'bin/java'), '-cp', os.path.join(d, 'cls'), 'hoshiestar.paralelo.' + t],
                                capture_output=True, text=True, env=env, timeout=900)
             falhas = [l.strip() for l in r.stdout.splitlines() if l.strip().startswith('FALHA')]
             if r.returncode != 0:
@@ -211,13 +212,16 @@ def main():
         if n not in M:
             sys.exit('mutacao desconhecida: %s (as que existem: %s)' % (n, ', '.join(M)))
     j8 = os.environ.get('JAVA8_HOME', '/usr/lib/jvm/java-8-openjdk-amd64')
+    j21 = os.environ.get('JAVA21_HOME', '/usr/lib/jvm/java-21-openjdk-amd64')
+    if not os.path.exists(os.path.join(j21, 'bin/java')):
+        sys.exit('falta o JDK 21: %s/bin/java' % j21)
     saida = os.environ.get('HOSHIE_SAIDA') or tempfile.mkdtemp(prefix='mutacoes-nucleo-')
     cp = ':'.join(jar_de(j) for j in ('snakeyaml-1.9.jar', 'log4j-api-2.0-beta9.jar'))
     print('[mutacoes] workspace: %s' % w)
     print('[mutacoes] saida: %s' % saida)
     ruins = 0
     for n in nomes:
-        res = rodar(w, saida, j8, cp, n, so_sonda)
+        res = rodar(w, saida, j8, cp, n, so_sonda, j21)
         if not res.startswith('PEGA'):
             ruins += 1
         print('%-30s %s\n    (%s)' % (n, res, M[n][3]), flush=True)

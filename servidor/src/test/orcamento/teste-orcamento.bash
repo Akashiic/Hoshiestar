@@ -8,7 +8,7 @@
 # pacotes hoshiestar/regioes e hoshiestar/orcamento nao estao nela (o mesmo caso do vigia, do medidor e do observador).
 # Extensao .bash porque o .gitignore do upstream ignora *.sh.
 #
-# O que roda (JDK 8 e JDK 21), sempre com o MESMO codigo que roda no servidor (Regionizador, Nucleo, Cadencia, Heranca...),
+# O que roda (JDK 21; o JDK 8 so compila), sempre com o MESMO codigo que roda no servidor (Regionizador, Nucleo, Cadencia, Heranca...),
 # sem Minecraft, com jogo falso e relogio falso (numero de simulacao; NAO e medicao de servidor):
 #   1. TesteRegioes: juncao (raio de 3 secoes), cadeia, dimensoes, divisao, bordas das secoes e das coordenadas, mais de 256
 #      dimensoes, sempre-junto, ordem dos chunks;
@@ -78,8 +78,9 @@ rodar() {
   local java="$1" classe="$2"; shift 2
   if "$java" ${JOPT:-} -cp "$OUT/orcamento-classes:$CP" "$classe" "$@"; then :; else falhas=$((falhas + 1)); echo "[orcamento] FALHOU: $classe ($java)"; fi
 }
-JDKS=("$J8/bin/java")
-if [[ -x "$J21/bin/java" ]]; then JDKS+=("$J21/bin/java"); else echo "[orcamento] AVISO: JDK 21 nao encontrado em $J21; rodando so no 8"; fi
+# Hoshiestar: testes rodam so no JDK 21 (o servidor roda no 21); o JDK 8 fica so como compilador (javac).
+[[ -x "$J21/bin/java" ]] || { echo "ERRO: JDK 21 nao encontrado em $J21 (defina JAVA21_HOME)" >&2; exit 2; }
+JDKS=("$J21/bin/java")
 CLASSES_BUILD="$W/eclipse/cauldron/build/classes/java/main"
 for java in "${JDKS[@]}"; do
   rodar "$java" hoshiestar.orcamento.TesteRegioes

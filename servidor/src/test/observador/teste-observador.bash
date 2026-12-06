@@ -8,7 +8,7 @@
 # e o pacote hoshiestar/observador nao esta nela (o mesmo caso do vigia e do medidor). Extensao .bash porque o
 # .gitignore do upstream ignora *.sh.
 #
-# O que roda (JDK 8 e JDK 21), sempre com o MESMO codigo que roda no servidor (Nucleo, Observador, Regioes, Relatorio,
+# O que roda (JDK 21; o JDK 8 so compila), sempre com o MESMO codigo que roda no servidor (Nucleo, Observador, Regioes, Relatorio,
 # TabelaContagem...), sem Minecraft e com um mundo falso:
 #   1. TesteObservadorNucleo: acesso dentro da regiao, no vizinho, distante, em outra dimensao; sem origem; agregacao
 #      exata; tetos de tamanho; amostra de pilha (1 em N, no maximo 20 por tick); pilha de contextos; regra de juncao
@@ -76,8 +76,9 @@ rodar() {
   local java="$1" classe="$2"; shift 2
   if "$java" ${JOPT:-} -cp "$OUT/observador-classes:$CP" "$classe" "$@"; then :; else falhas=$((falhas + 1)); echo "[observador] FALHOU: $classe ($java)"; fi
 }
-JDKS=("$J8/bin/java")
-if [[ -x "$J21/bin/java" ]]; then JDKS+=("$J21/bin/java"); else echo "[observador] AVISO: JDK 21 nao encontrado em $J21; rodando so no 8"; fi
+# Hoshiestar: testes rodam so no JDK 21 (o servidor roda no 21); o JDK 8 fica so como compilador (javac).
+[[ -x "$J21/bin/java" ]] || { echo "ERRO: JDK 21 nao encontrado em $J21 (defina JAVA21_HOME)" >&2; exit 2; }
+JDKS=("$J21/bin/java")
 CLASSES_BUILD="$W/eclipse/cauldron/build/classes/java/main"
 for java in "${JDKS[@]}"; do
   rodar "$java" hoshiestar.observador.TesteObservadorNucleo

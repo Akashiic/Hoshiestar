@@ -9,14 +9,16 @@
 # pacote de config do Crucible), src/test/java e src/test/amostras.
 #
 # O que roda:
-#   1. compila a classe de exemplo (src/test/amostras) tres vezes: Java 6, 7 e 8;
-#   2. compila as fontes e os testes com o JDK 8;
-#   3. roda cada teste (classe hoshiestar.teste.Teste*) no JDK 8 e no JDK 21;
+#   1. compila a classe de exemplo (src/test/amostras) tres vezes: Java 6, 7 e 8 (javac do JDK 8: sao
+#      bytecode de mod para o nosso transformador);
+#   2. compila as fontes e os testes com o javac do JDK 8 (o mesmo compilador do jar: bytecode 52);
+#   3. roda cada teste (classe hoshiestar.teste.Teste*) so no JDK 21 (decisao 51: o servidor roda no 21;
+#      a rodada em JDK 8 saiu; unica excecao: a mutacao de BetterQuesting e Mekanism, ver os .bash);
 #   4. com HOSHIE_MODS=<pasta mods/>: os scripts src/test/mods/*.bash (testes de correcoes embutidas com
 #      as classes reais dos mods; precisam do jar construido com --mods). Extensao .bash e nao .sh porque o
 #      .gitignore do upstream ignora *.sh (o script sumiria na exportacao).
 #   5. os scripts de teste de cada recurso, src/test/<recurso>/teste-*.bash (chunkmap, parada, vigia,
-#      medidor e os que vierem). Cada um compila e roda as proprias classes no JDK 8 e no 21 e recebe o
+#      medidor e os que vierem). Cada um compila (javac 8) e roda as proprias classes no JDK 21 e recebe o
 #      workspace. Modo RAPIDO por padrao: quem aceita a opcao --rapido (menos repeticoes) a recebe;
 #      com --completo, roda tudo na dose cheia. A saida de cada um vai para <saida>/<recurso>/.
 # Saida 0 = tudo passou. No fim sai a contagem de falhas.
@@ -42,6 +44,7 @@ OUT="${HOSHIE_SAIDA:-$(mktemp -d)}"
 mkdir -p "$OUT"
 export LC_ALL=C.UTF-8
 
+[[ -x "$J21/bin/java" ]] || { echo "ERRO: JDK 21 nao encontrado em $J21 (defina JAVA21_HOME)" >&2; exit 2; }
 [[ -x "$J8/bin/javac" ]] || { echo "ERRO: JDK 8 nao encontrado em $J8 (defina JAVA8_HOME)" >&2; exit 2; }
 [[ -d "$W/src/main/java/hoshiestar" ]] || { echo "ERRO: $W nao tem src/main/java/hoshiestar" >&2; exit 2; }
 
@@ -94,8 +97,7 @@ rodar() {
   local java="$1" classe="$2"; shift 2
   if "$java" -cp "$OUT/classes:$CP" "$classe" "$@"; then :; else falhas=$((falhas + 1)); echo "[test] FALHOU: $classe ($java)"; fi
 }
-JDKS=("$J8/bin/java")
-if [[ -x "$J21/bin/java" ]]; then JDKS+=("$J21/bin/java"); else echo "[test] AVISO: JDK 21 nao encontrado em $J21; rodando so no 8"; fi
+JDKS=("$J21/bin/java")
 for java in "${JDKS[@]}"; do
   rodar "$java" hoshiestar.teste.TesteAsm 6="$OUT/amostras-6" 7="$OUT/amostras-7" 8="$OUT/amostras-8"
   rodar "$java" hoshiestar.teste.TesteTrava "$OUT/amostras-8"

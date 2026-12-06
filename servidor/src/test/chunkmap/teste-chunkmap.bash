@@ -10,7 +10,7 @@
 # substituto minimo em stubs/). O test.sh compila tudo de src/test/java sem essas bibliotecas, entao
 # estes fontes ficam em src/test/chunkmap/.
 #
-# O que roda (JDK 8 e JDK 21):
+# O que roda (JDK 21; o JDK 8 so compila):
 #   0. confere que a copia da original e o arquivo do upstream (commit do UPSTREAM) menos a linha do pacote;
 #   1. TesteChunkmapConfig: chaves chunkmap.* no hoshiestar.yml e registro;
 #   2. TesteChunkmapDiferencial desligado | ligado | conferir: original x nova, milhoes de operacoes;
@@ -99,8 +99,9 @@ rodar() {
   local classe="$1"; shift
   if "$java" $opc -cp "$OUT/classes:$CP" "$classe" "$@"; then :; else falhas=$((falhas + 1)); echo "[chunkmap] FALHOU: $opc $classe $* ($java)"; fi
 }
-JDKS=("$J8/bin/java")
-if [[ -x "$J21/bin/java" ]]; then JDKS+=("$J21/bin/java"); else echo "[chunkmap] AVISO: JDK 21 nao encontrado; rodando so no 8"; fi
+# Hoshiestar: testes rodam so no JDK 21 (o servidor roda no 21); o JDK 8 fica so como compilador (javac).
+[[ -x "$J21/bin/java" ]] || { echo "ERRO: JDK 21 nao encontrado em $J21 (defina JAVA21_HOME)" >&2; exit 2; }
+JDKS=("$J21/bin/java")
 for java in "${JDKS[@]}"; do
   rm -rf "$OUT/config"; rodar "$java" hoshiestar.teste.chunkmap.TesteChunkmapConfig "$OUT/config"
   for modo in desligado ligado conferir; do
