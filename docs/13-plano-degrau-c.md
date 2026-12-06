@@ -291,20 +291,29 @@ mudar a classe. Pergunta A2 na §21.
   `originalLoadChunk`. Assim o pedido nunca chega a `skipQueue`/`task.get()`.
   - Janela que sobra [D]: entre o "pedido" e o começo do corpo roda código de mod na etapa 1 da carga síncrona (Hodgepodge,
     ChunkAPI). Se esse código pedisse X, a porta o tomaria pelo próprio pedido continuando; a publicação dupla que viria
-    depois é pega no "vai publicar" (§5). O passo 1 confere se algum código da etapa 1 pede chunk.
+    depois é pega no "vai publicar" (§5). O passo 1 conferiu: nenhum pedido direto de chunk na etapa 1 (Hodgepodge
+    `loadInFlight`/`findUnwritten` só mexe em mapas; os handlers do ChunkAPI só montam o chunk) [V]; pelos gerentes de
+    dados do ChunkAPI [NV]. O agendador de geração do Hodgepodge pede chunk no tick do `PlayerManager`, não na etapa 1.
 - **Regra que vale em todo modo** (ressalva 31e): o pedido aninhado **nunca espera o próprio estado**. A thread esperaria
   a si mesma.
 - **Regra geral da opção (b) (corrigida na revisão):** o erro é uma classe nossa que estende `Error`, não `Exception`.
   Motivo: o pedido aninhado da etapa 2 nasce dentro do `readFromNBT` de entidade ou de tile, e `EntityList.java:175` e
   `TileEntity.java:134` têm `catch (Exception)` que registra "has thrown an exception during loading" e **anula a
-  entidade ou o tile** [V]. Um `Exception` ali sumiria com a entidade em silêncio, e o chunk seria gravado sem ela.
-  Ainda pode haver `catch (Throwable)` no caminho (o `fireEvent` do Bukkit, `SimplePluginManager.java:523` [V]; código de
-  mod). Por isso a porta **marca** a entrada de X quando lança o erro, e o "vai publicar" de X confere a marca: se a carga
-  chegou até ali com a marca, alguém engoliu o erro, e o "vai publicar" lança de novo, antes de X entrar no mapa. Em
-  `callStage2` nada apanha esse segundo erro (AE:169-201 só tem `finally` [V]); o chunk não entra no mapa e a versão do
-  disco fica intacta. O `EventBus.post` do Forge registra e relança (`EventBus.java:169-173`, cópia `cauldron` [V]). O
-  passo 1 lista os `catch` que engolem entre o pedido e o chamador; o passo 5 refaz a lista com as pilhas reais que o
-  `contar` registrar.
+  entidade ou o tile** [V]. Um `Exception` ali sumiria com a entidade em silêncio, e o chunk seria gravado sem ela. Na
+  entidade o `Error` não basta: `Entity.readFromNBT` apanha `Throwable` e relança como `ReportedException`
+  (`Entity.java:1749-1754`), que `EntityList.java:175` engole; e `Entity.java:1660` engole qualquer `Throwable` de
+  `IExtendedEntityProperties.loadNBTData`. Nesses casos só a marca conferida no "vai publicar" protege [V, passo 1].
+  Ainda pode haver `catch (Throwable)` no caminho (o `fireEvent` do Bukkit, `SimplePluginManager.java:523` [V]; código
+  de mod). Por isso a porta **marca** a entrada de X quando lança o erro, e o "vai publicar" de X confere a marca: se a
+  carga chegou até ali com a marca, alguém engoliu o erro, e o "vai publicar" lança de novo, antes de X entrar no mapa.
+  Em `callStage2` nada apanha esse segundo erro (AE:169-201 só tem `finally` [V]); o chunk não entra no mapa e a versão
+  do disco fica intacta. O `EventBus.post` do Forge registra e relança (`EventBus.java:169-173`, cópia `cauldron` [V]).
+  Lista do passo 1 (bytes finais [V]): engolem `Entity.java:1660` (`Throwable`), `EntityList.java:164/175` e
+  `TileEntity.java:119/134` (`Exception`), CPS:375 (`Exception`) e `SimplePluginManager.java:523` (`Throwable`, só
+  eventos Bukkit, que no caminho de carga saem depois da publicação); convertem `Entity.java:1749` (`Throwable` →
+  `ReportedException`); relançam `EventBus.java:169-173/187-190` e CPS:248-256 (só a faixa de CPS:246);
+  `ACL.loadEntities`, `ACL.loadChunk`, `CIP.callStage2` e `AE.finish` não apanham. Código de mod [NV]. O passo 5 refaz a
+  lista com as pilhas reais que o `contar` registrar.
 - **Só essa regra vale em todo modo.** No `contar`, o pedido aninhado segue como hoje: a etapa 2 roda de novo (é o furo
   que se quer medir). Só o `corrigir` impede.
 - **No `corrigir`**, o que devolver depende de onde está a carga. Pergunta A1 na §21:
@@ -312,7 +321,7 @@ mudar a classe. Pergunta A2 na §21.
 | Onde está a carga de X | Objeto já existe? | Opções | Recomendação |
 |---|---|---|---|
 | etapa 2 (`callStage2`), na carga assíncrona ou na síncrona pelo `ChunkIOExecutor.syncChunkLoad` (CPS:199) | sim: o parâmetro `chunk` [V-pré] | (a) devolver o objeto em construção; (b) erro com pilha. Não há `catch` em volta de `callStage2` em AE:169-200 [V], mas o pedido nasce dentro de `loadEntities`, onde `EntityList.java:175` e `TileEntity.java:134` engolem `Exception` [V]: por isso o erro é um `Error` e o "vai publicar" confere a marca (regra acima) | **(a)**, só depois do teste de conservação de entidade do passo 7. Risco a testar: entidade criada nesse chunk antes de `onChunkLoad` pode entrar duas vezes na lista do mundo [D]. Se o teste falhar, (b) |
-| carga síncrona por `safeLoadChunk` (CPS:347-379; chamada em CPS:233 dentro de `originalLoadChunk` e em CW:291 por `CW.loadChunk(x,z,false)`) | só dentro do ACL: `ACL.loadChunk` monta o chunk e roda `loadEntities` e o `ChunkDataEvent.Load` antes de devolver (ACL:85-97) [V] | (a) devolver o objeto, se um gancho `void` em `ACL.loadChunk` o registrar (a forma desse método é conferida no passo 1); (c) seguir como hoje e contar. **(b) é proibida aqui:** o `catch (Exception)` de CPS:375-378 [V] engole o erro, devolve `null` e o chunk vira geração por cima do salvo (o contrário da 58d) | **(a)** se o passo 1 achar a forma livre; senão **(c)** |
+| carga síncrona por `safeLoadChunk` (CPS:347-379; chamada em CPS:233 dentro de `originalLoadChunk` e em CW:291 por `CW.loadChunk(x,z,false)`) | só dentro do ACL: `ACL.loadChunk` monta o chunk e roda `loadEntities` e o `ChunkDataEvent.Load` antes de devolver (ACL:85-97) [V] | (a) devolver o objeto, registrado por um gancho `void` em `ACL.loadChunk` logo depois de ACL:91 (bytes finais só com código do fork, sem tabela de exceções [V, passo 1]); (c) seguir como hoje e contar. **(b) é proibida aqui:** um `Exception` é engolido em CPS:375-378 (devolve `null` e o chunk vira geração por cima do salvo, o contrário da 58d); um `Error` não é apanhado ali nem em `originalLoadChunk` (a faixa 152-168 só cobre CPS:246) e derruba o servidor pelo chamador [V, passo 1] | **(a)** (forma livre confirmada no passo 1) |
 | geração (`originalLoadChunk`, antes de o terreno voltar) | **não**: `chunk` só recebe valor em CPS:246 [V] | (b) erro com pilha; (c) seguir como hoje e contar; chunk vazio | **(b)**: o erro (`Error`) sobe pelo caminho que já existe para erro de geração (CPS:248-256 [V]: relatório de crash e parada, que salva). Se um gerador de mod o engolir, o "vai publicar" antes de CPS:262 lança de novo (uma chamada `void` pode lançar sem mudar a forma). O chunk nunca entrou no mapa, nada se perde. Só vale contra entrada "com finally"; contra entrada "sem finally", (c). **Chunk vazio fica recusado:** o que for escrito nele some (perda de bloco). Mesma lógica da §7 |
 
 ### 3.5 Pedido cruzado
@@ -333,11 +342,12 @@ Com o modo `principal`, uma thread comum não carrega mais sozinha, então o cru
      do mapa. `CPS.loadChunk` tem forma livre (bytes finais do `srv52` só com código do fork, `javap` [V]) e é o único
      chamador de `ChunkIOExecutor.syncChunkLoad` no fork (grep [V]). Na carga assíncrona ninguém recebe o objeto:
      `callStage3` só roda o `Runnable` (CIP:79-80 [V]).
-  Se o passo 1 achar outro chamador de `syncChunkLoad` (ou do `getSkipQueue` do AE) nos mods, o descarte só vale quando
-  o pedido passou pelo ponto de troca (marca por thread posta antes de CPS:199); no resto, só conta. Em
-  `originalLoadChunk` não dá (não se pode trocar a variável do chunk, R14): só conta. O objeto descartado já recebeu
-  `loadEntities` e o `ChunkDataEvent.Load` se a ocupação só apareceu no item (iii): conta como R12 violado, com pilha.
-  O teste do passo 7 confere, em cada caminho, que **o objeto devolvido a quem pediu é o do mapa**. Pergunta A2 na §21.
+  O passo 1 não achou outro chamador de `syncChunkLoad` nem de `getSkipQueue` nos mods (238 jars, jars aninhados
+  incluídos) [V]; plugins [NV]. Por segurança, o descarte só vale quando o pedido passou pelo ponto de troca (marca por
+  thread posta antes de CPS:199); no resto, só conta. Em `originalLoadChunk` não dá (não se pode trocar a variável do
+  chunk, R14): só conta. O objeto descartado já recebeu `loadEntities` e o `ChunkDataEvent.Load` se a ocupação só
+  apareceu no item (iii): conta como R12 violado, com pilha. O teste do passo 7 confere, em cada caminho, que **o objeto
+  devolvido a quem pediu é o do mapa**. Pergunta A2 na §21.
 - `regenerateChunk` chamado por thread de fora segue a mesma regra de "quem executa" (§3.2, §3.3): ele gera e publica.
 
 ### 3.6 Ressalvas da reconferência de concorrência (pendência 31e), acertadas
@@ -389,15 +399,15 @@ só chamadas `void` (`invokestatic`) novas: nenhuma variável local nova, nenhum
 nenhum `try/finally` novo. Retorno antecipado só onde já existe um e nenhum mod casa a forma (`CPS.loadChunk`, que já
 tem o da guarda do B em CPS:176 [V]). **Métodos de forma livre** (nos bytes finais do boot `srv52` só há código do fork,
 conferido por `javap` nesta correção [V]): `CPS.loadChunk(II,Runnable)`, `CIP.callStage2`, `CW.loadChunk(IIZ)`,
-`RF.write` e `AnvilSaveHandler.flush`. Só neles a porta pode pôr `try/finally`, variável e `return` novos. O passo 1
-refaz a conferência no jar final.
+`RF.write`, `RF.getChunkDataInputStream`, `AnvilSaveHandler.flush`, `CS.unloadWorld` e `ACL.loadChunk` (`func_75815_a`)
+(jar final, passo 1 [V]). Só neles a porta pode pôr `try/finally`, variável e `return` novos.
 
 | Caminho | Onde a porta entra | Forma que não pode mudar (quem casa) | O que já existe ali |
 |---|---|---|---|
 | **1. `CPS.originalLoadChunk`** (CPS:216-303) | (i) começo, depois de ler o mapa: "entrada" (registra, detecta aninhado; no `corrigir` pode **lançar** erro, opção (b) da §3.4); (ii) logo antes de CPS:262: "vai publicar" (conta publicação por cima; aqui não dá para corrigir); (iii) depois da população (CPS:299): "pronto". Também a entrada de `CPS.loadChunk` (CPS:174-215), depois da linha do B em CPS:176, com o retorno antecipado do aninhado e do pedido ao dreno | bytes finais [V-pré]: `ChunkGenerationEvent.fire` da DragonAPI (offset 165, logo depois do `astore_3` do terreno), observador (307), `@WrapOperation` do Hodgepodge em `Chunk.populateChunk` (495), fim `aload_3; areturn` (514); o reparo Akashic exige **exatamente um** `fire` depois do `ASTORE` | guarda do B em `loadChunk` (CPS:176) e em `provideChunk` (CPS:311); observador em CPS:264 [V] |
 | **2. `CIP.callStage2`** (CIP:36-77) | (i) começo, **depois** do teste de `null`: X passa a "carregando" (ou a entrada nasce, com `try/finally`, se veio do tick) e guarda o objeto em construção (opção (a) da §3.4); (ii) ramo `null` (CIP:37-40): não marca nada; passa pela porta antes de `originalLoadChunk` (hoje por fora da guarda do B, R3); (iii) antes de CIP:46: "vai publicar" (confere a marca de erro aninhado; no `corrigir`, coordenada ocupada → não publica, não chama `onChunkLoad`, marca "descartado" e sai; quem pediu recebe o objeto do mapa pelo ponto de troca depois de CPS:199, §3.5). Como `loadEntities` e o `ChunkDataEvent.Load` rodam antes, em CIP:43-44 [V], o `corrigir` também confere a ocupação já no item (i), para o evento não rodar para um objeto que vai ser descartado (R12); (iv) depois de CIP:76: "pronto" | nenhum código de mod na classe nos bytes finais [V-pré]: forma livre. O arquivo vem de patch | nenhum gancho do Hoshiestar [V-pré] |
 | **3. `CW.loadChunk(x,z,false)`, `chunkLoadPostProcess`, `regenerateChunk`** (CW:232-302) | `loadChunk(x,z,false)`: entrada da porta (com o dreno, porque plugin chama de thread assíncrona). `chunkLoadPostProcess` (CW:299): "vai publicar" + "pronto" (no `corrigir`, ocupada → não publica de novo). `regenerateChunk` é **troca intencional**: caminho "trocar" explícito (descarga certa do velho com `onChunkUnload`, depois publicar o novo), atrás do interruptor; hoje a descarga do começo só entra na fila (CW:233 → `unloadChunk`, CW:214-229) e o novo é posto por cima do velho [V] | nos bytes finais, o único código de mod em `CraftWorld` é o `@Constant` da AkashicBellow em `getBlockAt` [V-pré]: forma livre nos métodos de carga | nenhum gancho do Hoshiestar [V-pré] |
-| **4. Saída `CPS.unloadQueuedChunks`** (CPS:511-590) | só registra (Q4a): "descarregando" antes de `onChunkUnload` (CPS:553), "fora" entre CPS:571 e CPS:573, **antes** do `return` de CPS:576 (senão o último chunk de uma dimensão que descarrega fica "descarregando" para sempre) [V]; nos ramos sem descarga (evento cancelado, mantido por atividade) registra o motivo. Fluxo igual | o método só chama Guava e Forge nos bytes finais [V-pré]; o `SPEEDUP_CHUNK_UNLOAD` do Hodgepodge não está aplicado | nenhum gancho do B na saída [V-pré] |
+| **4. Saída `CPS.unloadQueuedChunks`** (CPS:511-590) | só registra (Q4a): "descarregando" antes de `onChunkUnload` (CPS:553), "fora" entre CPS:571 e CPS:573, **antes** do `return` de CPS:576 (senão o último chunk de uma dimensão que descarrega fica "descarregando" para sempre) [V]; nos ramos sem descarga (evento cancelado, mantido por atividade) registra o motivo. Fluxo igual | nos bytes finais há um patch da DragonAPI (`STOPWORLDUNLOAD`: depois do primeiro `DimensionManager.shouldLoadSpawn`, só descarrega a dimensão se `playerEntities.isEmpty()`) e nenhum mixin; o `SPEEDUP_CHUNK_UNLOAD` do Hodgepodge não está aplicado [V, passo 1]. A porta não põe chamada a `shouldLoadSpawn` antes da original | nenhum gancho do B na saída [V-pré] |
 | **Fachada `VCHM.add`** (VCHM:52) | segundo controle: se já há **outro** objeto na coordenada, conta com pilha. Pega também quem chama a fachada ou usa reflexão (R1). Em `VCHM.remove` (VCHM:72), registra a saída fora do caminho 4 | `VCHM` e `ChunkBlockHashMap` sem código de mod nos bytes finais [V-pré]; nenhum mod chama `add`/`remove` na fachada pelo nome SRG (`docs/12` §2.1) | `add` não confere ocupação (VCHM:52-58) [V] |
 
 Notas:
@@ -409,6 +419,9 @@ Notas:
   contador do B: decisão do passo 5, com o `revisor-concorrencia`.
 - **Nada dentro de `readChunkFromNBT`/`writeChunkToNBT`** (R13: o ChunkAPI cancela no começo, sem condição).
 - **Nomes e efeito de `loadChunk(II)` e `provideChunk(II)` iguais** (R15: chamados por reflexão pelo DimDoors-Chunk-Gate).
+- **Sem método novo `(int,int)->Chunk` em `ChunkProviderServer`:** o ChunkGate (Akashic-DimDoors-Chunk-Gate-Fix) acha o
+  método de carga por reflexão pelos nomes `loadChunk`, `func_73158_c`, `func_73154_d` e `func_73239_e` e, por último
+  recurso, pelo primeiro método declarado `(int,int)->Chunk` do CPS; a porta não acrescenta nenhum [V, passo 1].
 
 ## 6. Gravação que falha (item 3; decisão 58b)
 
@@ -422,8 +435,8 @@ Notas:
 - **Gravação por cima:** com o mesmo número de setores, grava no mesmo lugar (RF:208-210) [V]. Uma falha no meio pode
   estragar também a versão do disco [D; efeito NV]. Fica fora do C (§19), com pergunta A7.
 - **Chunk grande demais:** com o salvamento estendido desligado, `write` faz `return` calado, sem exceção (RF:199-205)
-  [V]; na cópia o `enableOversizedChunk` está `true` (`/srv/hoshie/base-68/Crucible.yml:92`) [V-pré]. É gravação que
-  falha sem aviso: o sinal de falha (§6.2 item 1) cobre também esse `return`.
+  [V]; o padrão no fork é `true` (`CrucibleConfigs.java:137`, lido em RF:19); o valor efetivo na cópia não é premissa do
+  plano (passo 1). É gravação que falha sem aviso: o sinal de falha (§6.2 item 1) cobre também esse `return`.
 - O que **sobe** até o `catch` de `writeNextIO` (ACL:275-278): erro que não é `IOException` (por exemplo, erro ao
   serializar o NBT no `FastChunkWrite` do Hodgepodge, ou fluxo nulo) [D a partir de V-pré]. Esse `catch` também liga o
   sinal de falha (§6.2 item 1).
@@ -439,10 +452,19 @@ a versão **mais nova já enfileirada** de X, e nenhuma versão velha é gravada
    `writeNextIO` (ACL:275-278)** passam a avisar a nossa classe. O sinal é por thread, **zerado antes** de cada gravação
    e lido por `writeNextIO` **depois** do `try/catch` de ACL:271-278 (não "logo depois de `writeChunkNBTTags`", ponto que
    a exceção pula), na mesma thread (o `RF.write` roda no `close` do fluxo, dentro de `writeChunkNBTTags`, ACL:286-288
-   [V]). Nenhuma mudança na forma de `getChunkDataOutputStream` (R14).
+   [V]). Nenhuma mudança na forma de `getChunkDataOutputStream` (R14). Em `writeNextIO`, nenhuma chamada nova a
+   `List.remove(int)` (o `@Redirect markInFlight` do Hodgepodge casa essa chamada); em `addChunkToPending`, nenhuma
+   chamada nova a `queueIO` (redirect `queueDrain`); em `chunkExists`, a porta não guarda o `ChunkCoordIntPair`, que é
+   um objeto reaproveitado do Hodgepodge (`chunkExistsReusable`) [V, passo 1].
 2. **Versão por coordenada.** `addChunkToPending` (ACL:229-251) dá a cada gravação um número crescente, sob
-   `syncLockObject`, e guarda "versão mais nova enfileirada" de X. Quem grava sabe a versão do que tirou da lista (como a
-   versão anda junto do NBT sem mudar o `PendingChunk`: passo 8; o mapa de versões só guarda coordenadas em trânsito). **"Em trânsito" inclui** estar pendente, em voo em qualquer gravador, em "falhou" e na cópia da tentativa final: a versão gravada de X só sai do mapa quando nenhuma dessas vale (achado da reconferência: com a regra estreita, a tentativa final gravava v1 por cima de v2; modelo `HVersaoLimpa`, §23).
+   `syncLockObject`, e guarda "versão mais nova enfileirada" de X. Quem grava sabe a versão do que tirou da lista (a
+   versão anda pela identidade do objeto NBT: ele nasce novo em cada `saveChunk` (ACL:216) e o mesmo objeto passa por
+   `PendingChunk` (ACL:241/247), `writeNextIO` (ACL:265) e `writeChunkNBTTags` (ACL:287); o Hodgepodge já usa essa
+   identidade em `clearInFlight` [V, passo 1]. Mapa por identidade NBT → versão sob `syncLockObject`, e um valor por
+   thread posto em `writeNextIO` antes de `writeChunkNBTTags` e lido em `RF.write`, mesma thread [D]; o mapa de versões
+   só guarda coordenadas em trânsito). **"Em trânsito" inclui** estar pendente, em voo em qualquer gravador, em "falhou"
+   e na cópia da tentativa final: a versão gravada de X só sai do mapa quando nenhuma dessas vale (achado da
+   reconferência: com a regra estreita, a tentativa final gravava v1 por cima de v2; modelo `HVersaoLimpa`, §23).
 3. **Na falha,** sob `syncLockObject`, o NBT entra em "falhou" **só se** a versão dele ainda é a mais nova enfileirada
    de X. Se uma versão mais nova já entrou (pendente, em voo ou já gravada), a velha é descartada com contador: a nova
    ganha. Isso fecha a ordem que a revisão achou: v1 sai da lista e começa a gravar; v2 entra; v1 falha **depois**; sem a
@@ -452,9 +474,11 @@ a versão **mais nova já enfileirada** de X, e nenhuma versão velha é gravada
    pega todo `return`) e devolve o mesmo valor de hoje.
 4. **Velha nunca por cima de nova no disco.** Dentro do `RF.write` (forma livre, `synchronized` por arquivo, RF:186 [V];
    as duas gravações da mesma coordenada caem no mesmo arquivo), antes de gravar: se a versão já gravada de X é mais nova
-   que a desta gravação, não grava (conta). No sucesso, guarda a versão gravada. Isso cobre a corrida que já existe entre a
-   principal (`saveExtraData`) e a File IO Thread (antigo item 8) e a tentativa final. Nenhuma trava nova é segurada fora
-   do monitor do arquivo; `syncLockObject` nunca é pego dentro do `RF.write`.
+   que a desta gravação, não grava (conta). No sucesso, guarda a versão gravada. Isso cobre a tentativa final e qualquer
+   segundo gravador (antigo item 8). No fork de hoje a principal não drena a fila de gravação: o `CommandSaveAll` não é
+   registrado (`ServerCommandManager.java:88-94`, comentado) e o `save-all` do Bukkit só chama `saveAllChunks(true)`,
+   que não drena [V, passo 1]. Plugin que chame `saveChunkData` [NV]. Nenhuma trava nova é segurada fora do monitor do
+   arquivo; `syncLockObject` nunca é pego dentro do `RF.write`.
 5. **Leitura:** `loadChunk__Async` e `chunkExists` consultam "falhou" **depois** de pendentes e em voo e antes do disco,
    no corpo original (que só roda quando o começo injetado pelo Hodgepodge não achou nada), e pendentes e "falhou" são
    lidos **no mesmo bloco** `synchronized`. `chunkExists` responde "existe" para entrada em "falhou" (senão a porta
@@ -500,8 +524,8 @@ estudo **priorizando não perder bloco**. Fatos lidos:
 | Caso | O que acontece hoje | Fonte |
 |---|---|---|
 | E1. Exceção no terreno (`currentChunkProvider.provideChunk`) | relatório de crash e `ReportedException`: o servidor para e a parada salva. O chunk nunca entrou no mapa | CPS:244-256 [V] |
-| E2. Exceção na população | `func_150809_p` já marcou o chunk como populado (CPS:427; `Chunk.java:1525-1527`) [V]; não há `catch` em `populate` (CPS:421-467) [V]; `BlockSand.fallInstantly` fica `true` se a exceção sair dos populadores Bukkit (sem `finally`, CPS:434-459) [V]. A exceção sobe até quem pediu; se a DragonAPI ou a CoFH apanham antes: [NV] | CPS:421-467 |
-| E3. Chunk que existe no disco e falha na leitura | `IOException` vira `null` (CIP:21-25) [V]; chunk sem `Level` ou sem `Sections` também vira `null` (ACL:154-162) [V]; o ramo `null` chama `originalLoadChunk`, que **gera um chunk novo**; na gravação seguinte ele vai por cima do velho no disco | CIP:37-40; CPS:233-262 [V] |
+| E2. Exceção na população | `func_150809_p` já marcou o chunk como populado (CPS:427; `Chunk.java:1525-1527`) [V]; não há `catch` em `populate` (CPS:421-467) [V]; `BlockSand.fallInstantly` fica `true` se a exceção sair dos populadores Bukkit (sem `finally`, CPS:434-459) [V]. A exceção sobe até quem pediu; se a DragonAPI ou a CoFH apanham antes: [NV]. Ouvinte Bukkit de `ChunkPopulateEvent` (CPS:460) que lança é engolido em `SimplePluginManager:522`; a exceção da população só sobe até quem pediu para geradores, DragonAPI e CoFH [V, passo 1] | CPS:421-467 |
+| E3. Chunk que existe no disco e falha na leitura | `IOException` vira `null` (CIP:21-25) [V]; chunk sem `Level` ou sem `Sections` também vira `null` (ACL:154-162) [V]; `RF.getChunkDataInputStream` devolve `null` calado com o cabeçalho dizendo que o chunk existe (setor fora do arquivo, tamanho inválido, compressão desconhecida, `IOException`: RF:113-163) e isso parece "não existe" [V, passo 1]; o ramo `null` chama `originalLoadChunk`, que **gera um chunk novo**; na gravação seguinte ele vai por cima do velho no disco | CIP:37-40; CPS:233-262 [V] |
 | E3b. Qualquer exceção na carga síncrona | `safeLoadChunk` apanha **qualquer** `Exception` (CPS:375-378) [V]: erro na leitura, em `loadEntities`, num ouvinte de `ChunkDataEvent.Load` (os dois rodam dentro de `ACL.loadChunk`, ACL:85-97 [V]) ou em `recreateStructures` (CPS:367) vira `null`, e `originalLoadChunk` segue para a geração. Mesmo efeito do E3, com mais gatilhos | CPS:347-379; ACL:85-97 [V] |
 
 Opções e recomendação (pergunta A4 na §21; tudo atrás de interruptor):
@@ -517,7 +541,11 @@ Opções e recomendação (pergunta A4 na §21; tudo atrás de interruptor):
   quarentena tem interruptor próprio (`leitura.ligado`, §11), que vale mesmo com a porta desligada. A marca "leitura
   falhou" nasce numa thread (E/S de chunks ou principal) e é usada em outra (File IO Thread ou `saveExtraData`), perto
   do mapa "falhou" da §6: por isso o passo 9 tem parte de concorrência (§13).
-  Detalhe a conferir no passo 1: como saber "estava no disco" sem ler por fora do Hodgepodge (R9) [NV].
+  Como saber "estava no disco" (passo 1): pelo cabeçalho do próprio `RegionFile` (`chunkExists`/`isChunkSaved`,
+  RF:109-110 e 287-288, deslocamento ≠ 0, em memória), consultado só no ramo que falhou: de preferência dentro de
+  `getChunkDataInputStream` (forma livre), nos `return null` com deslocamento ≠ 0, sob o monitor do arquivo; mais o
+  `catch` de CIP:23, os `return null` de ACL:154-162 e o `catch` de CPS:375. Marca só se a cópia não veio da lista
+  pendente nem da em voo. Nenhum byte de chunk é lido por fora [V no código; D o desenho].
 
 ## 8. Configuração por mundo (item 5)
 
@@ -564,7 +592,7 @@ listas que já existem, para não mudar o leitor de config (ex.: `"survival:3,sm
 | Parada (`MaquinaDeParada`) | a bandeira (c) nasce nos mesmos pontos da regra de parada do B (MS:566-587 e `RestartCommand.java:27`); quem acorda volta pela guarda do B (§3.3); a única espera sem prazo de desistência é a da thread de fora com o pedido já em execução na principal, que termina quando a carga termina (§3.3, resíduo no risco 15) |
 | Vigia | o dreno marca "porta: N pedidos"; esperas longas despejam pilhas |
 | Hodgepodge (`ChunkGenScheduler`, `LoadDuringSave`, `SaveQueue`, `FastChunkWrite`) | conviver (Q5); nenhuma chamada nem cópia do código dele (decisão 23); a porta fica por baixo (R16) |
-| SaveRelief | fica com o admin (58e); a porta não toca `saveAllChunks` |
+| SaveRelief | fica com o admin (58e); a porta não toca `saveAllChunks`. A SaveRelief tem `@Inject` HEAD em `MinecraftServer.stopServer`, `WorldServer.saveAllChunks` e `DimensionManager.setWorld`; a bandeira (c) do passo 6 em `stopServer` é patch na fonte e convive com o HEAD do Mixin; o passo 6 confere a ordem no boot [V, passo 1] |
 
 ## 10. Falhas e modo seguro
 
@@ -762,12 +790,12 @@ O que muda no texto acima, para os passos seguintes:
 | 2 | **Ferramentas de teste, só com `-D`.** `injetar`: falha de gravação **abaixo do `catch` de `RF.write`** (a `IOException` nasce dentro do `try` de RF:186-268) e erro de NBT; pedido aninhado da mesma coordenada (na etapa 2 e na geração); publicação dupla (`CW.loadChunk(x,z,false)` com o chunk na fila assíncrona; `regenerateChunk`); thread de fora pedindo carga (com e sem segurar trava que a principal quer: monitor e `ReentrantLock`; sem trava, com a principal presa em `Future.get` esperando essa thread); prazo vencendo com a fase do B rodando; exceções (a), (b) e (c) simuladas; gravação: v2 entrando com v1 em voo e v1 falhando depois, dois gravadores (parada), erro que não é `IOException` (cai em ACL:275), dimensão descarregando com entradas em "falhou"; chunk do disco corrompido (sem `Level`, sem `Sections`, bytes ruins); erro no terreno e na população. Montagens: chunks com entidades marcadas (nome único) e itens marcadores. Contagem offline de entidade por tipo e de UUID repetido (hoje `mundo_contar.py` conta item, inclusive item no chão; contagem de entidade por tipo e de UUID: não encontrei, [NV]). Defeitos da ferramenta do Degrau B (§16 item 4) | `implementador` Sonnet (médio) → `revisor` Opus (alto) | testes das próprias ferramentas | duas execuções desligadas, congeladas no mesmo tick, dão diferença zero em mundo, item e entidade; cada `injetar` provoca o efeito esperado **com a porta desligada** (prova que o teste enxerga o defeito de hoje) | 1 dia; 800 a 1.500 linhas (ferramenta e Python) |
 | 3 | **Chaves, configuração por mundo, recusas, esqueleto do comando** (§8, §11): leitura das listas por nome ou número; raio de junção por mundo no **interior** do `Regionizador` (raio por índice de dimensão, mínimo 1) e na suspensão de `orcamento/Nucleo.java:653`; o observador fica com 3; campos `static final` | `implementador` Sonnet (médio) → `revisor` Opus (alto); a parte do raio também pelo `revisor-concorrencia` Fable `claude-fable-5-2` (alto), porque muda o mapa que o B lê | leitura do yml; cada recusa; nome inexistente só avisa; raio 1, 3, 4 e mundo inteiro dão o mapa esperado; seção desconhecida suspende as regiões no raio **do mundo** (1, 3 e 4), e a G2 do Classificador vê isso; teste de bytecode `static final` | desligado igual ao jar anterior (3 medianas, dentro do ruído do D-62); testes do orçamento e do paralelo verdes sem mudança | 0,5 a 1 dia; 300 a 500 linhas |
 | 4 | **Núcleo da porta, sem Minecraft** (começa **depois do veredito do passo 0**: pacote 65 ou 52): registro por chunk (tipo com todos os estados, uso de 3, mais "pedido" e as marcas "com finally" e "erro aninhado"), dono da carga, pilha por thread mexida só nos `try/finally` dos invólucros, detecção de aninhado e cruzado, fila e dreno com posse atômica do pedido, espera em fatias com prazo só antes do começo, volta pela guarda do B (interface), recuo, regra A10 (interface "segura trava?"), exceções (a)/(b)/(c) por uma interface "quem é esta thread", bandeira de parada, cancelamento, rebaixamento, contadores | `implementador` Opus `claude-opus-5-5` (médio; escada) → `revisor-concorrencia` Fable (alto) | mundo falso, 10⁶ pedidos, 1 a 8 threads: cada carga executada uma vez e na thread certa; caminhos normais nunca vistos como aninhados (os 4 do achado da revisão); aninhado verdadeiro detectado na etapa 2 e na geração; órfã de exceção apanhada some no `finally` antes do próximo pedido; nenhuma thread espera a carga de outra; prazo só antes do começo, nunca carga dupla (tick longo); volta sempre pela guarda (falsa) do B, nunca com a fase (falsa) aberta; thread com monitor não entrega (A10, chave ligada no teste); recuo; bandeira de parada e rebaixamento acordam só os da fila; cancelamento antes e durante; nenhuma trava nossa segurada ao chamar o "jogo" falso (`ThreadMXBean`); os cenários dos modelos `HOrfa2` e `HPrazo2` (§23) viram testes; **bateria de mutações nova** (`mutacoes-porta.py`) | tudo verde; mutações todas pegas; revisão sem achado importante aberto | 1,5 a 2,5 dias; 900 a 1.700 linhas + 2.500 a 3.500 de teste |
-| 5 | **Ganchos nos 4 caminhos e em `VCHM`, adaptadores do jogo, modo `contar`** (§5): linhas `// Hoshiestar` em CPS, CIP, CW, VCHM; os `try/finally` dos invólucros (`CPS.loadChunk`, `CW.loadChunk(IIZ)`, `callStage2`) que criam e tiram a entrada (§3.4); adaptadores no estilo de `orcamento/Jogo.java`; `estado`, `pilhas`, `quem` | `implementador` Sonnet (médio) → `revisor` Opus (alto: forma de bytecode e mods) e `revisor-concorrencia` Fable (alto: identidade de thread e ordem com as guardas do B) | **teste de bytecode com `javap`** das formas do R14 (um só `fire` depois do `astore_3`; `aload_3; areturn` no fim; `Chunk.populateChunk` dentro de `originalLoadChunk`; nenhum `astore`, `return` nem **entrada nova na tabela de exceções** nos métodos do R14; os `try/finally` só nos invólucros de forma livre); casos: aninhado, cruzado, publicação por cima, ramo `null` da CIP, `regenerateChunk`, thread de região chegando por fora | no modpack: desligado × `contar` = zero diferença; no log do boot, o reparo Akashic da DragonAPI e os mixins do Hodgepodge aplicados como no controle; 2 h de carga sintética em `contar` com os contadores registrados (é o dado que decide o resto); `hoshie porta quem 0 0` responde | 1 a 1,5 dia; 500 a 900 linhas + 15 a 25 linhas de patch |
+| 5 | **Ganchos nos 4 caminhos e em `VCHM`, adaptadores do jogo, modo `contar`** (§5): linhas `// Hoshiestar` em CPS, CIP, CW, VCHM; os `try/finally` dos invólucros (`CPS.loadChunk`, `CW.loadChunk(IIZ)`, `callStage2`) que criam e tiram a entrada (§3.4); adaptadores no estilo de `orcamento/Jogo.java`; `estado`, `pilhas`, `quem` | `implementador` Sonnet (médio) → `revisor` Opus (alto: forma de bytecode e mods) e `revisor-concorrencia` Fable (alto: identidade de thread e ordem com as guardas do B) | **teste de bytecode com `javap`** das formas do R14 (um só `fire` depois do `astore_3`; `aload_3; areturn` no fim; `Chunk.populateChunk` dentro de `originalLoadChunk`; nenhum `astore`, `return` nem **entrada nova na tabela de exceções** nos métodos do R14; âncoras da DragonAPI intactas: primeira chamada a `shouldLoadSpawn` em `unloadQueuedChunks`, primeiro `invokestatic GameRegistry.generateWorld` em `populate`, primeira chamada de nome `generate` em `generateWorld` (comparação exata; se falha, a DragonAPI lança `NoSuchASMMethodInstructionException`); `RF.write` e `RF.getChunkDataInputStream` sem código de mod (`MixinRegionFile` do Hodgepodge excluído com Bukkit); o teste não casa por nome sintético do Mixin nem por SHA da classe final (mudam a cada boot); os `try/finally` só nos invólucros de forma livre); casos: aninhado, cruzado, publicação por cima, ramo `null` da CIP, `regenerateChunk`, thread de região chegando por fora | no modpack: desligado × `contar` = zero diferença; no log do boot, o reparo Akashic da DragonAPI e os mixins do Hodgepodge aplicados como no controle; 2 h de carga sintética em `contar` com os contadores registrados (é o dado que decide o resto); `hoshie porta quem 0 0` responde | 1 a 1,5 dia; 500 a 900 linhas + 15 a 25 linhas de patch |
 | 6 | **Modo `principal`**: pontos de dreno no tick (MS), bandeira (c) no começo de `stopServer` (MS:566-587) e no caminho do reinício do Spigot (`RestartCommand.java:27`), entrada de `CW.loadChunk` com dreno; volta pela guarda do B nos caminhos de CPS e de CW (§3.3); recuo; regra A10 se o admin aceitar; regra do boot (§3.3) | `implementador` Opus (médio; escada) → `revisor-concorrencia` Fable (alto) e `revisor` Opus (alto: mundo) | os do passo 4 repetidos com os adaptadores reais | no modpack: `injetar` thread de fora → carga roda na principal; com monitor (`synchronized`) que a principal quer → com a A10 ligada, a thread não entrega, carrega sozinha, contador e pilhas, servidor não trava; com `ReentrantLock` → o resíduo do risco 15 aparece (só com tempo limite no teste e pilhas no log), registrado; sem trava, com a principal em `Future.get` → prazo vence, **parada da principal por pedido medida** e, com o recuo, só o primeiro pedido paga o prazo; prazo vencendo com a fase do B rodando → a carga de fora espera a fase acabar (contador do B de carga na fase em zero); `stop` e SIGTERM (caso (a) do `CLAUDE.md`) com pedidos esperando → parada limpa e mundo salvo; dreno nunca com a fase do B rodando (paralelo ligado em `paralelo` junto); pedido de fora durante o boot não espera (regra do boot); `injetar` reinício pelo vigia com pedido esperando → acorda e roda | 1 a 1,5 dia; 250 a 500 linhas + ~10 linhas de patch |
-| 7 | **Modo `corrigir`**: aninhado conforme a resposta A1 (erro como `Error`, marca no "vai publicar"); publicação por cima recusada em `callStage2` e `chunkLoadPostProcess`, com o **ponto de troca** em `CPS.loadChunk` logo depois de CPS:199 (§3.5); `regenerateChunk` como troca explícita; decisão de gerar fora da principal contada (R10) | `implementador` Opus (médio; escada) → `revisor-concorrencia` Fable (alto) e `revisor` Opus (alto: conservação) | casos isolados de cada opção (a)/(b); objeto descartado nunca recebeu `onChunkLoad`; **o objeto devolvido a quem pediu é o do mapa** em cada caminho (síncrono com o ponto de troca, assíncrono, CW); o erro da opção (b) passa pelo `catch (Exception)` de entidade e de tile, e o engolido por `catch (Throwable)` é pego no "vai publicar" | no modpack, com cada `injetar` do passo 2: **conservação de bloco, item e entidade** (nenhuma entidade em dobro, nenhum UUID repetido, nenhum bloco perdido), inclusive depois de `stop` e religar; `regenerateChunk` deixa um objeto só e o velho recebe `onChunkUnload` | 1 a 2 dias; 300 a 600 linhas |
-| 8 | **Gravação que falha** (§6), passo próprio | `implementador` Opus (médio; escada) → `revisor-concorrencia` Fable (alto: ordem "falhou" × pendentes × em voo, regra 1) e `revisor` Opus (alto: perda) | isolado com um ACL falso e o código dos 3 mixins simulado: v1 falha, v2 entra, a carga lê v2; **v2 entra com v1 em voo e v1 falha depois** (carga e disco com v2); **dois gravadores** (parada); **corrida sem falha** (v1 lenta, v2 grava antes: disco com v2); v1 e v2 falham (fica v2); v1 falha e nada mais entra, a carga lê v1; erro que não é `IOException` (ACL:275) também entra em "falhou"; tentativa final nunca grava velha por cima de nova; falha permanente: `while (writeNextIO())` acaba; `chunkExists` diz "existe" para entrada em "falhou"; limite de memória só avisa; os cenários do modelo `HFalhou2` (§23) viram testes | no modpack: `injetar` falha abaixo do `catch` de `RF.write` → chunk descarregado e carregado de novo volta com o dado novo; `stop` com falha permanente → parada acaba dentro do orçamento total, arquivo à parte escrito e listado no boot seguinte; **dimensão que descarrega sozinha com entradas em "falhou"** → tentativa e arquivo à parte, nada calado; desligado = mesmo efeito de hoje (prova o teste) | 1,5 a 2,5 dias; 400 a 800 linhas + 20 a 35 linhas de patch |
+| 7 | **Modo `corrigir`**: aninhado conforme a resposta A1 (erro como `Error`, marca no "vai publicar"); publicação por cima recusada em `callStage2` e `chunkLoadPostProcess`, com o **ponto de troca** em `CPS.loadChunk` logo depois de CPS:199 (§3.5); `regenerateChunk` como troca explícita; decisão de gerar fora da principal contada (R10) | `implementador` Opus (médio; escada) → `revisor-concorrencia` Fable (alto) e `revisor` Opus (alto: conservação) | casos isolados de cada opção (a)/(b); objeto descartado nunca recebeu `onChunkLoad`; **o objeto devolvido a quem pediu é o do mapa** em cada caminho (síncrono com o ponto de troca, assíncrono, CW); o erro da opção (b) passa pelo `catch (Exception)` de tile; o de entidade vira `ReportedException` (`Entity.java:1749`) e é engolido em `EntityList.java:175`; esse, o de `Entity.java:1660` e o engolido por `catch (Throwable)` são pegos no "vai publicar" | no modpack, com cada `injetar` do passo 2: **conservação de bloco, item e entidade** (nenhuma entidade em dobro, nenhum UUID repetido, nenhum bloco perdido), inclusive depois de `stop` e religar; `regenerateChunk` deixa um objeto só e o velho recebe `onChunkUnload` | 1 a 2 dias; 300 a 600 linhas |
+| 8 | **Gravação que falha** (§6), passo próprio | `implementador` Opus (médio; escada) → `revisor-concorrencia` Fable (alto: ordem "falhou" × pendentes × em voo, regra 1) e `revisor` Opus (alto: perda) | isolado com um ACL falso e o código dos 3 mixins simulado: v1 falha, v2 entra, a carga lê v2; **v2 entra com v1 em voo e v1 falha depois** (carga e disco com v2); **dois gravadores** (parada, com a tentativa final) e um segundo gravador na principal (`saveChunkData` chamado por teste, como faria um plugin); **corrida sem falha** (v1 lenta, v2 grava antes: disco com v2); v1 e v2 falham (fica v2); v1 falha e nada mais entra, a carga lê v1; erro que não é `IOException` (ACL:275) também entra em "falhou"; tentativa final nunca grava velha por cima de nova; falha permanente: `while (writeNextIO())` acaba; `chunkExists` diz "existe" para entrada em "falhou"; limite de memória só avisa; os cenários do modelo `HFalhou2` (§23) viram testes | no modpack: `injetar` falha abaixo do `catch` de `RF.write` → chunk descarregado e carregado de novo volta com o dado novo; `stop` com falha permanente → parada acaba dentro do orçamento total, arquivo à parte escrito e listado no boot seguinte; **dimensão que descarrega sozinha com entradas em "falhou"** → tentativa e arquivo à parte, nada calado; desligado = mesmo efeito de hoje (prova o teste) | 1,5 a 2,5 dias; 400 a 800 linhas + 20 a 35 linhas de patch |
 | 9 | **Erro de geração e de leitura** (§7): quarentena de chunk do disco que falhou na leitura; contexto no relatório de E1/E2 | a marca "leitura falhou" que passa de uma thread para outra (E/S ou principal → File IO Thread ou `saveExtraData`, perto do mapa "falhou") é código de concorrência: `implementador` Opus `claude-opus-5-5` (médio; escada); o resto (cópia dos bytes, relatório, chave) `implementador` Sonnet (médio) → `revisor-concorrencia` Fable (alto: a marca e a ordem com a gravação) e `revisor` Opus (alto: perda) | quarentena com bytes iguais aos do disco antes; `parar` recusa gerar; marca criada numa thread e usada noutra, com a gravação da §6 ligada e desligada | no modpack: chunk corrompido montado → quarentena com os bytes velhos, aviso no log, mundo segue; `injetar` erro no terreno → relatório com mundo, chunk, gerador e quem pediu, parada limpa | 0,5 a 1 dia; 250 a 500 linhas |
-| 10 | **Medição e ganchos para depois** (R5, R7; §17): tempo por `IWorldGenerator` (onde o passo 1 disser que dá), cascata, os 4 orçamentos (Hodgepodge, Mirai, Bellow, NeoStates) só medidos; contexto de geração com a janela de escrita como **parâmetro sem uso**; eventos da porta ao observador | `implementador` Sonnet (médio) → `revisor` Opus (alto) | medição desligada não muda bytecode quente; contexto não muda comportamento | no modpack: relatório de tempo por gerador e de cascata numa exploração sintética; desligado × ligado = zero diferença de mundo | 1 dia; 300 a 600 linhas |
+| 10 | **Medição e ganchos para depois** (R5, R7; §17): tempo por `IWorldGenerator` em `GameRegistry.generateWorld` (patch no fork): chamada `void` antes de `generator.generate(...)` (GameRegistry.java:137, recebe o gerador) e outra depois (linha 139), com nomes diferentes de `generate`, sem `return` nem `try/finally` novos; exceção do gerador fecha a medição no próximo "antes" ou no "pronto" da porta; cascata, os 4 orçamentos (Hodgepodge, Mirai, Bellow, NeoStates) só medidos; contexto de geração com a janela de escrita como **parâmetro sem uso**; eventos da porta ao observador | `implementador` Sonnet (médio) → `revisor` Opus (alto) | medição desligada não muda bytecode quente; contexto não muda comportamento | no modpack: relatório de tempo por gerador e de cascata numa exploração sintética; desligado × ligado = zero diferença de mundo | 1 dia; 300 a 600 linhas |
 | 11 | **Testes do §14, 24 h em blocos, sem regressão, relatório** (`docs/14-relatorio-degrau-c.md`); `porta.md`; frase do `docs/02` (§3.6 item 4); `DIAGNOSTICO.md` e `PROGRESSO.md` | `testador` Sonnet (médio) executa; `investigador` Opus (alto) julga e escreve → `revisor` Opus (alto) e `revisor-concorrencia` Fable **novo** (alto) faz a revisão final do conjunto | — | §15 | 3 a 5 dias de calendário (as 24 h dependem dos reinícios do container, decisão 53) |
 
 **Total estimado do C:** de 3.200 a 6.100 linhas de produção (soma da coluna, passos 3 a 10) e de 4.500 a 9.000 de
@@ -893,10 +921,14 @@ ligação. O que o C já faz nessa direção: falha do nosso código rebaixa só
 geração (E1) continua parando o servidor inteiro, como hoje e como a 58d pede. Pergunta A6 na §21.
 
 **Issue #15 (decisão 59c):** o isolamento de crash por região é ideia nova, para depois do 1.0. O C **não fecha essa
-porta**: deve existir **um ponto único onde o erro do tick de uma região é apanhado** (hoje, a volta das tarefas de região
-na `FaseParalela` do Degrau B). Regra para o C: nenhum passo cria um segundo lugar que apanhe erro do tick de região; o
-que a porta e a gravação lançam dentro do tick de região passa por esse mesmo ponto. O passo 1 confere no fonte onde ele
-está e se já é único; se não for, isso vira achado para o admin (o núcleo do B é intocado pela 51d).
+porta**: deve existir **um ponto único onde o erro do tick de uma região é apanhado** (hoje: as capturas
+`Trabalhador.java:143` e `:86`, `Ordenada.java:92`, `Juncao.java:164` e `:195` só guardam o erro como `Juncao.Falha`; a
+decisão é uma só, em `OrdenadaJogo.veredito` → `Juncao.decidir`, `OrdenadaJogo.java:462-486`, lançada em
+`GanchosParalelo.java:313`; o erro de operação delegada volta à thread de região como o mesmo objeto,
+`Barreira.java:528/782`, e `Barreira.java:792` também relança o mesmo objeto). Regra para o C: nenhum passo cria um
+segundo lugar que apanhe erro do tick de região; o que a porta e a gravação lançam dentro do tick de região passa por
+esse mesmo ponto. O passo 1 conferiu: a decisão é única, a captura não (5 lugares); ficou a opção 1 (decisão 63, provisória;
+núcleo do B intocado pela 51d).
 
 ## 18. Riscos (item 8)
 
@@ -1127,3 +1159,9 @@ importantes do Fable estão corrigidos; rodou os modelos `HFalhou2`, `HOrfa2` e 
 
 Teste a acrescentar no passo 8: a versão gravada de X sobrevive enquanto X está em "falhou" ou na cópia da tentativa
 final, e a troca de instância do `RegionFile` no meio de uma gravação não deixa velha por cima de nova.
+
+### Ajustes do passo 1 (2026-12-06)
+
+Os 15 ajustes do levantamento do passo 1 e a opção 1 da issue #15 (decisão 63, provisória) foram aplicados a este plano,
+mais quatro notas curtas (ChunkGate na §5, SaveRelief na §9, ouvinte Bukkit de `ChunkPopulateEvent` na §7 e
+`Barreira.java:792` na §17). Relatório: `docs/pesquisa/degrau-c-passo1-levantamento.md` (seção "AJUSTES").
