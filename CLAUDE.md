@@ -14,6 +14,13 @@ Chame pelo nome. O modelo e o esforço já estão no arquivo de cada agente, com
 
 **Workflows (admin, 2026-12-06):** cada etapa de um workflow usa um agente de `.claude/agents/` e diz o modelo: Haiku coleta, Sonnet implementa e testa, Opus desenha e revisa, Fable só advisor e revisor de concorrência. Até uns 10 agentes por workflow; passar disso só com o motivo dito ao admin. Registre no `PROGRESSO.md` (registro de entregas) o modelo, o esforço e o número de agentes de cada workflow e de cada agente. Ao fim de cada etapa da decisão 51 (Java 21, estudo, plano do Degrau C), mande ao admin um resumo curto e espere o "pode seguir"; o Degrau C só é construído depois de o admin aprovar o plano.
 
+**Economia sem perder qualidade (decisão 60, admin 2026-12-06; vale para todas as sessões):**
+1. Esforço: o do arquivo de cada agente (Opus e Sonnet em médio, Haiku em baixo). Alto só para código de concorrência, risco de perder bloco/item/energia, ou subida na escada da decisão 45. Diga o motivo sempre que subir.
+2. Workflows: no máximo 2 ou 3 investigadores por tarefa de leitura, cada um com uma parte separada; tarefa pequena não vira workflow.
+3. Revisão: o Fable só revisa o que tem thread, trava, fila entre regiões, porta de chunk ou parada. O resto, só o `revisor` Opus.
+4. Quem escreve: Opus escreve código de concorrência; Sonnet escreve o código em volta (config, comandos, ferramentas, testes); Haiku coleta. O Fable só escreve se o Opus for reprovado no `xhigh`.
+5. Registre no `PROGRESSO.md` o modelo, o esforço e o número de agentes de cada workflow.
+
 | Agente | Modelo | Para quê |
 |---|---|---|
 | `coletor` | Haiku 5.5 | coleta e trabalho mecânico (listar, contar, extrair de log, formatar) |

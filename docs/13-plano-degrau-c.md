@@ -930,6 +930,8 @@ pela guarda do B e recuo (§3.3); ponto de troca depois de CPS:199 (§3.5); erro
 quem escreve e quem revisa cada passo. Tudo atrás de `porta.ligado: false` e `gravacao.ligado: false`, sem mudar
 formato de mundo nem classe base.
 
+**Respondidas pelo admin na decisão 59 (2026-12-06):** A1, A2, A4, A5, A7, A8, A9 = recomendação; A3 = raio por mundo, seção fixa, sem passo 3b; A6 = issue #15 depois do 1.0, com um ponto único onde o erro do tick de uma região é apanhado; A10 = opção (i), pode ligar.
+
 **Para o admin (perguntas que voltam; cada uma com recomendação; o passo afetado diz o que faz em cada resposta):**
 
 | # | Pergunta | Opções | Recomendação | Passo afetado |
