@@ -11,6 +11,8 @@
  */
 package hoshiestar.orcamento;
 
+import hoshiestar.regioes.RaiosPorMundo;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -52,6 +54,8 @@ public final class Parametros {
     public final double alertaMs;
     public final int alertaIntervaloMin;
     public final boolean alertaOps;
+    /** Raio de juncao por mundo (regioes.raio_por_mundo, Degrau C passo 3); imutavel (ver {@link RaiosPorMundo}). */
+    public final RaiosPorMundo raios;
 
     // constantes de projeto (nao sao chave de config)
     /** Tamanho da janela de avaliacao (ticks). */
@@ -69,6 +73,16 @@ public final class Parametros {
             int recalculoTicks, boolean protegerSpawn, int[] nuncaDimensoes, List<Area> nuncaAreas, String[] nuncaMods,
             int[] sempreJuntoDimensoes, boolean cortarComJogador, double alertaMs, int alertaIntervaloMin,
             boolean alertaOps) {
+        this(alvoTickMs, regiaoMs, picoMs, picoFracaoPct, nMaximo, recalculoTicks, protegerSpawn, nuncaDimensoes, nuncaAreas,
+                nuncaMods, sempreJuntoDimensoes, cortarComJogador, alertaMs, alertaIntervaloMin, alertaOps,
+                RaiosPorMundo.semItens());
+    }
+
+    public Parametros(double alvoTickMs, double regiaoMs, double picoMs, int picoFracaoPct, int nMaximo,
+            int recalculoTicks, boolean protegerSpawn, int[] nuncaDimensoes, List<Area> nuncaAreas, String[] nuncaMods,
+            int[] sempreJuntoDimensoes, boolean cortarComJogador, double alertaMs, int alertaIntervaloMin,
+            boolean alertaOps, RaiosPorMundo raios) {
+        this.raios = raios;
         this.alvoTickMs = alvoTickMs;
         this.regiaoMs = regiaoMs;
         this.picoMs = picoMs;
@@ -100,6 +114,18 @@ public final class Parametros {
             int recalculoTicks, boolean protegerSpawn, String nuncaDimensoes, String nuncaAreas, String nuncaMods,
             String sempreJunto, boolean cortarComJogador, double alertaMs, int alertaIntervaloMin, boolean alertaOps,
             List<String> avisos) {
+        return ler(alvoTickMs, regiaoMs, picoMs, picoFracaoPct, nMaximo, recalculoTicks, protegerSpawn, nuncaDimensoes,
+                nuncaAreas, nuncaMods, sempreJunto, cortarComJogador, alertaMs, alertaIntervaloMin, alertaOps, "", avisos);
+    }
+
+    /** Como {@link #ler} e mais {@code regioes.raio_por_mundo} ({@code raioPorMundo}); recusas e avisos dele entram em {@code avisos}. */
+    public static Parametros ler(double alvoTickMs, double regiaoMs, double picoMs, int picoFracaoPct, int nMaximo,
+            int recalculoTicks, boolean protegerSpawn, String nuncaDimensoes, String nuncaAreas, String nuncaMods,
+            String sempreJunto, boolean cortarComJogador, double alertaMs, int alertaIntervaloMin, boolean alertaOps,
+            String raioPorMundo, List<String> avisos) {
+        RaiosPorMundo raios = RaiosPorMundo.ler(raioPorMundo);
+        avisos.addAll(raios.avisos());
+        avisos.addAll(raios.recusas());
         double alvo = faixa("alvo_tick_ms", alvoTickMs, 10.0, 50.0, 45.0, avisos);
         double reg = faixa("regiao_ms", regiaoMs, 0.5, 50.0, 10.0, avisos);
         double pico = faixa("pico_ms", picoMs, 5.0, 1000.0, 40.0, avisos);
@@ -111,7 +137,7 @@ public final class Parametros {
         return new Parametros(alvo, reg, pico, frac, nMax, rec, protegerSpawn,
                 inteiros("nunca_cortar_dimensoes", nuncaDimensoes, avisos), areas(nuncaAreas, avisos),
                 palavras(nuncaMods), inteiros("sempre_junto_dimensoes", sempreJunto, avisos), cortarComJogador, alerta,
-                interv, alertaOps);
+                interv, alertaOps, raios);
     }
 
     private static double faixa(String nome, double v, double min, double max, double padrao, List<String> avisos) {

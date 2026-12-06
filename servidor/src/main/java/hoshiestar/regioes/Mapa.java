@@ -33,9 +33,22 @@ public final class Mapa {
     public final int[] secX0, secX1, secZ0, secZ1;
     private final int[] dims;
     private final int nDims;
+    /** Por indice interno de dimensao: o raio de juncao que fez ESTE mapa (fixo, parte do mapa; Degrau C passo 3). */
+    private final int[] raioPorIndice;
+    /** Por indice interno de dimensao: a dimensao e uma regiao so (sempre-junto ou "mundo" em regioes.raio_por_mundo). */
+    private final boolean[] inteiroPorIndice;
 
     Mapa(MapaSecoes secoes, int[] regiaoDaVaga, int nRegioes, int[] dims, int nDims, int[] dim, int[] nSecoes,
             int[] chunks, int[] tiles, int[] ents, int[] secX0, int[] secX1, int[] secZ0, int[] secZ1) {
+        this(secoes, regiaoDaVaga, nRegioes, dims, nDims, dim, nSecoes, chunks, tiles, ents, secX0, secX1, secZ0, secZ1,
+                null, null);
+    }
+
+    Mapa(MapaSecoes secoes, int[] regiaoDaVaga, int nRegioes, int[] dims, int nDims, int[] dim, int[] nSecoes,
+            int[] chunks, int[] tiles, int[] ents, int[] secX0, int[] secX1, int[] secZ0, int[] secZ1,
+            int[] raioPorIndice, boolean[] inteiroPorIndice) {
+        this.raioPorIndice = raioPorIndice == null ? new int[0] : raioPorIndice;
+        this.inteiroPorIndice = inteiroPorIndice == null ? new boolean[0] : inteiroPorIndice;
         this.secoes = secoes;
         this.regiaoDaVaga = regiaoDaVaga;
         this.nRegioes = nRegioes;
@@ -60,6 +73,34 @@ public final class Mapa {
             }
         }
         return -1;
+    }
+
+    /** Raio de juncao com que o mapa foi feito para a dimensao de indice interno {@code dimIdx} (padrao 3 se o indice nao e conhecido). */
+    public int raioDoIndice(int dimIdx) {
+        return dimIdx >= 0 && dimIdx < raioPorIndice.length ? raioPorIndice[dimIdx] : Regionizador.RAIO_JUNCAO;
+    }
+
+    /** A dimensao de indice interno {@code dimIdx} e uma regiao so neste mapa? */
+    public boolean mundoInteiroNoIndice(int dimIdx) {
+        return dimIdx >= 0 && dimIdx < inteiroPorIndice.length && inteiroPorIndice[dimIdx];
+    }
+
+    /** Numero da dimensao do indice interno, ou {@link Integer#MIN_VALUE} se o indice nao e deste mapa. */
+    public int dimDoIndice(int dimIdx) {
+        return dimIdx >= 0 && dimIdx < nDims ? dims[dimIdx] : Integer.MIN_VALUE;
+    }
+
+    /** Todas as regioes da dimensao de indice interno {@code dimIdx}. */
+    public int[] regioesDoIndice(int dimIdx) {
+        int d = dimDoIndice(dimIdx);
+        int[] r = new int[nRegioes];
+        int n = 0;
+        for (int g = 0; g < nRegioes; g++) {
+            if (dim[g] == d) {
+                r[n++] = g;
+            }
+        }
+        return java.util.Arrays.copyOf(r, n);
     }
 
     /** Regiao da secao (dimensao pelo indice interno), ou -1: secao sem chunk carregado (sem regiao). */

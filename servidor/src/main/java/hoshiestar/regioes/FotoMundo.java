@@ -20,6 +20,8 @@ public final class FotoMundo {
 
     /** Numero da dimensao (provider.dimensionId). */
     public final int dim;
+    /** Opcional: nome do mundo (WorldInfo.getWorldName); null = nao informado. So para resolver nomes de {@code regioes.raio_por_mundo}. */
+    public String nome;
     public int[] chunksX = new int[0];
     public int[] chunksZ = new int[0];
     public int nChunks;

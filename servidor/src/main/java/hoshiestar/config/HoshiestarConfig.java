@@ -413,6 +413,85 @@ public final class HoshiestarConfig extends YamlConfig {
         "Desligado: o codigo original do Crucible nesses pontos."})
     public boolean chunkmap_cache4Seguro = false;
 
+    // ---- porta / leitura / gravacao / regioes (Degrau C, passo 3: so as chaves; nenhum gancho ainda) ----
+    @Comments({"Porta de carga de chunk (Degrau C): chave do recurso. false = nenhum gancho roda (comportamento original).",
+        "NESTA VERSAO so as chaves, a leitura delas e as recusas existem; a porta em si vem nos passos seguintes.",
+        "Ver 'hoshie porta estado'. Lido so no boot."})
+    public boolean porta_ligado = false;
+
+    @Comments({"Porta: modo padrao para os mundos ligados: contar | principal | corrigir.",
+        "'principal' e 'corrigir' so valem com o veredito do passo 1 de cada injecao e com os jars de terceiros revisados;",
+        "sem isso o boot recusa e o mundo fica em 'contar' (motivo no log e em 'hoshie porta estado')."})
+    @Path("porta.modo")
+    public String porta_modo = "contar";
+
+    @Comments({"Porta: mundos em que ela vale. Vazio = todos. Ou uma lista de nomes de mundo ou numeros de dimensao: \"survival,smp,7\".",
+        "Nome sem maiusculas/minusculas; nome que nao existe so avisa no log."})
+    @Path("porta.mundos")
+    public String porta_mundos = "";
+
+    @Comments({"Porta: excecoes ao modo, por mundo (nome ou numero): \"skyblock:contar,smp:principal\"."})
+    @Path("porta.modo_por_mundo")
+    public String porta_modoPorMundo = "";
+
+    @Comments({"Porta: fatia da espera de thread de fora no dreno, em ms (so avisa e despeja pilhas)."})
+    @Path("porta.aviso_espera_ms")
+    public int porta_avisoEsperaMs = 1000;
+
+    @Comments({"Porta: pedido ainda na fila depois deste prazo (ms): a thread de fora volta ao caminho de hoje e isso e contado."})
+    @Path("porta.prazo_ms")
+    public int porta_prazoMs = 5000;
+
+    @Comments({"Porta: depois de um prazo vencido, os pedidos daquela thread nao esperam por este tempo (segundos)."})
+    @Path("porta.recuo_s")
+    public int porta_recuoS = 60;
+
+    @Comments({"Porta: thread de fora que segura monitor carrega ela mesma o chunk (regra A10, aceita pelo admin). Padrao true;",
+        "so tem efeito com a porta ligada."})
+    @Path("porta.trava_nao_entrega")
+    public boolean porta_travaNaoEntrega = true;
+
+    @Comments({"Porta: no modo corrigir, pedido aninhado durante a geracao: erro | contar."})
+    @Path("porta.aninhado_geracao")
+    public String porta_aninhadoGeracao = "erro";
+
+    @Comments({"Porta: no modo corrigir, pedido aninhado na etapa 2: devolver | erro."})
+    @Path("porta.aninhado_etapa2")
+    public String porta_aninhadoEtapa2 = "devolver";
+
+    @Comments({"Politica de leitura que falha (Degrau C), independente da porta. false = comportamento original."})
+    public boolean leitura_ligado = false;
+
+    @Comments({"Leitura: mundos em que vale (vazio = todos; nomes ou numeros de dimensao)."})
+    @Path("leitura.mundos")
+    public String leitura_mundos = "";
+
+    @Comments({"Leitura: chunk do disco que falhou na leitura: quarentena | parar | original."})
+    @Path("leitura.ao_falhar")
+    public String leitura_aoFalhar = "quarentena";
+
+    @Comments({"Conserto da gravacao que falha (Degrau C). false = comportamento original."})
+    public boolean gravacao_ligado = false;
+
+    @Comments({"Gravacao: mundos em que vale (vazio = todos; nomes ou numeros de dimensao)."})
+    @Path("gravacao.mundos")
+    public String gravacao_mundos = "";
+
+    @Comments({"Gravacao: entradas em 'falhou' por mundo antes do aviso alto (nada e descartado)."})
+    @Path("gravacao.max_falhou")
+    public int gravacao_maxFalhou = 4096;
+
+    @Comments({"Gravacao: orcamento TOTAL (segundos) da tentativa final na parada (todos os mundos)."})
+    @Path("gravacao.prazo_final_s")
+    public int gravacao_prazoFinalS = 30;
+
+    @Comments({"Regioes: raio de juncao por mundo, minimo 1 (padrao 3 secoes de 16x16 chunks): \"skyblock:1,smp:4\".",
+        "Nome do mundo ou numero da dimensao; \"nome:mundo\" = o mundo inteiro e uma regiao so (como orcamento.sempre_junto_dimensoes).",
+        "Valor menor que 1 ou invalido: aquele mundo fica no padrao 3 e o motivo vai para o log e 'hoshie porta estado'.",
+        "Vale para o orcamento e para o mapa que o paralelo le; o observador (hoshie observar) segue com 3. Vazio = 3 em todos."})
+    @Path("regioes.raio_por_mundo")
+    public String regioes_raioPorMundo = "";
+
     // ---- paralelo ----
     @Comments({"Fase paralela sincronizada com barreira (Degrau B): tiles de regioes diferentes tickam em threads de regiao",
         "enquanto a thread do servidor espera, e tudo volta a ser serie na juncao. NESTA VERSAO EXISTEM 'sombra' (tudo em",

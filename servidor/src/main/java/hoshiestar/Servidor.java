@@ -73,6 +73,11 @@ public final class Servidor {
             Log.erro("nao consegui registrar o subcomando hoshie paralelo", t);
         }
         try {
+            hoshiestar.porta.ComandoPortaJogo.instalar(); // porta de carga de chunk (Degrau C): esqueleto de 'hoshie porta'
+        } catch (Throwable t) {
+            Log.erro("nao consegui registrar o subcomando hoshie porta", t);
+        }
+        try {
             hoshiestar.mekanism.Mekanism.aoIniciarServidor(); // subcomando "hoshie mekanism"
         } catch (Throwable t) {
             Log.erro("nao consegui registrar o subcomando hoshie mekanism", t);

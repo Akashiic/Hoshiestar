@@ -40,6 +40,7 @@ medidor vem `habilitado: true`, mas só mede quando o admin manda (`hoshie medir
 | `arsmagica` | Ars Magica 2: pula a varredura de mundos e a checagem do DiluteTime quando os mapas do AM2 estão vazios (correção embutida) | `arsmagica.varredura` e `arsmagica.diluicao` (false) | `estatistica` | `src/docs/arsmagica.md` |
 | `chromaticraft` | ChromatiCraft: limites na habilidade de mover área (correção embutida) | `chromaticraft.ligado` (false) | `intervalo`, `distancia`, `volume`, `altura`, `chunks`, `mensagem`, `loglento`, `logsegundos` | `src/docs/chromaticraft.md` |
 | `observador` | observador de acessos entre regiões (`hoshie observar <s>` / `parar` / `status`; só anota quando o admin manda; patches em World, WorldServer, Chunk, ChunkProviderServer, TileEntityHopper, EntityPlayerMP, MinecraftServer): quem toca onde entre regiões do mapa, para a decisão da Etapa 2; protótipo opcional da lista de tiles | `observador.ligado` (false) | `amostra_pilha`, `limite_custo_pct`, `lista` | `src/docs/observador.md` |
+| `porta` | Degrau C, passo 3: chaves `porta.*`, `leitura.*`, `gravacao.*`, raio de junção por mundo (`regioes.raio_por_mundo`, nome ou número da dimensão), recusas do boot e esqueleto de `hoshie porta`; nenhum gancho ainda | `porta.ligado` (false) | `leitura.ligado`, `gravacao.ligado`, `regioes.raio_por_mundo` | `src/docs/porta.md` |
 | `autoteste` | autoteste das correções embutidas (OpenBlocks) | `autoteste.ligado` (false) | | seção 5 abaixo |
 
 O `hoshie status` lista os recursos (o `mekanism` só aparece com o Mekanism presente) e o estado de cada

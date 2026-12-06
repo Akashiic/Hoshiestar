@@ -17,6 +17,15 @@ package hoshiestar.regioes;
  * outra (Chebyshev) ficam na mesma regiao; a juncao e transitiva. Dimensoes de {@code sempreJuntas} viram uma regiao so
  * por dimensao. So le a {@link FotoMundo}; nao escreve em nada do jogo. Uma instancia por servidor, usada so pela
  * thread do servidor (o indice de dimensoes cresce entre chamadas e so ela o escreve).
+ *
+ * <p><b>Raio por mundo (Degrau C, passo 3).</b> Com {@link #Regionizador(RaiosPorMundo)} cada dimensao tem o seu raio (minimo 1,
+ * padrao {@link #RAIO_JUNCAO}), guardado por indice de dimensao em {@code raioIdx}. O raio de uma dimensao entra no mapa
+ * ({@link Mapa#raioDoIndice}): quem le o mapa (a suspensao por secao desconhecida do orcamento; o Degrau B so le o mapa
+ * pronto, que e imutavel) usa sempre o raio com que AQUELE mapa foi feito. {@code raioIdx} e escrito e lido so dentro de
+ * {@link #calcular}, na thread do servidor, no comeco de cada calculo (um nome de mundo que carregou desde o ultimo calculo
+ * passa a valer ali, nunca no meio de um); a tabela de onde ele vem ({@link RaiosPorMundo}) e publicada por {@code volatile}
+ * e imutavel depois de publicada. Os construtores antigos ({@code Regionizador()} e {@code Regionizador(int)}) seguem com um
+ * raio so, igual a antes. O observador ({@code observador/Foto}, {@code Regioes}) tem a propria constante 3 e nao passa por aqui.
  */
 public final class Regionizador {
 
@@ -25,7 +34,11 @@ public final class Regionizador {
     public static final int MAX_DIMENSOES = 256;
 
     private final int raio;
+    /** null = um raio so ({@link #raio}) para todas as dimensoes. */
+    private final RaiosPorMundo raios;
     private int[] dims = new int[8];
+    /** Raio de cada dimensao, pelo mesmo indice de {@link #dims} (valido dentro de {@link #calcular}). */
+    private int[] raioIdx = new int[8];
     private int nDims;
 
     public Regionizador() {
@@ -34,6 +47,21 @@ public final class Regionizador {
 
     public Regionizador(int raio) {
         this.raio = raio;
+        this.raios = null;
+    }
+
+    /** Raio por mundo (nunca null; {@link RaiosPorMundo#semItens()} = 3 em todos). Minimo 1 ja garantido pelo leitor. */
+    public Regionizador(RaiosPorMundo raios) {
+        this.raio = RAIO_JUNCAO;
+        this.raios = raios;
+    }
+
+    /**
+     * O raio de juncao da dimensao (numero), pela tabela configurada ou o raio unico. So le a tabela publicada: pode ser
+     * chamado de qualquer thread.
+     */
+    public int raioDaDim(int dimensao) {
+        return raios == null ? raio : raios.raioDaDim(dimensao);
     }
 
     /** Numero de dimensoes que nao couberam no indice (nunca tem regiao). */
@@ -51,12 +79,16 @@ public final class Regionizador {
         }
         if (nDims == dims.length) {
             dims = java.util.Arrays.copyOf(dims, nDims * 2);
+            raioIdx = java.util.Arrays.copyOf(raioIdx, nDims * 2);
         }
         dims[nDims] = dim;
         return nDims++;
     }
 
     public Mapa calcular(FotoMundo[] mundos, int[] sempreJuntas) {
+        if (raios != null) {
+            raios.observar(mundos); // liga os nomes dos mundos que carregaram (thread do servidor)
+        }
         int totalChunks = 0;
         for (FotoMundo m : mundos) {
             totalChunks += m.nChunks;
@@ -88,6 +120,24 @@ public final class Regionizador {
                 }
             }
         }
+        // raio e "mundo inteiro" por indice de dimensao, fixos para este calculo e para o mapa que sai dele
+        int[] raioDoMapa = new int[nDims];
+        boolean[] inteiroDoMapa = new boolean[nDims];
+        int[] juntas = sempreJuntas;
+        for (int i = 0; i < nDims; i++) {
+            raioDoMapa[i] = raioIdx[i] = raios == null ? raio : raios.raioDaDim(dims[i]);
+            if (raios != null && raios.mundoInteiro(dims[i])) {
+                // reusa a logica de orcamento.sempre_junto_dimensoes: a dimensao entra na mesma lista
+                juntas = juntas == null ? new int[0] : juntas;
+                juntas = java.util.Arrays.copyOf(juntas, juntas.length + 1);
+                juntas[juntas.length - 1] = dims[i];
+            }
+        }
+        sempreJuntas = juntas;
+        // so o "mundo" da chave nova marca o mapa (suspensao do mundo inteiro); sempre_junto_dimensoes segue como antes (regioesPerto)
+        for (int i = 0; i < nDims; i++) {
+            inteiroDoMapa[i] = raios != null && raios.mundoInteiro(dims[i]);
+        }
         int n = mapa.tamanho();
         int[] pai = new int[n];
         for (int i = 0; i < n; i++) {
@@ -98,8 +148,9 @@ public final class Regionizador {
             int d = MapaSecoes.dimDe(c);
             int x = MapaSecoes.xDe(c);
             int z = MapaSecoes.zDe(c);
-            for (int dx = -raio; dx <= raio; dx++) {
-                for (int dz = -raio; dz <= raio; dz++) {
+            final int r = raioIdx[d];
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
                     if (dx < 0 || (dx == 0 && dz <= 0)) {
                         continue; // cada par uma vez so
                     }
@@ -166,7 +217,7 @@ public final class Regionizador {
             rZ1[r] = Math.max(rZ1[r], z);
         }
         return new Mapa(mapa, reg, nReg, java.util.Arrays.copyOf(dims, nDims), nDims, rDim, rSec, rChunks, rTiles, rEnts,
-                rX0, rX1, rZ0, rZ1);
+                rX0, rX1, rZ0, rZ1, raioDoMapa, inteiroDoMapa);
     }
 
     private int indiceExistente(int dim) {

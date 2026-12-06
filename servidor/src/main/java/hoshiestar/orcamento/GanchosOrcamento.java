@@ -258,6 +258,12 @@ public final class GanchosOrcamento {
                     continue;
                 }
                 FotoMundo f = new FotoMundo(w.provider.dimensionId);
+                try {
+                    // Hoshiestar passo 3 do Degrau C: o nome do mundo (o Cauldron poe o nome da pasta em cada WorldInfo; nao verificado em jogo)
+                    f.nome = w.getWorldInfo() != null ? w.getWorldInfo().getWorldName() : null;
+                } catch (Throwable t) {
+                    f.nome = null;
+                }
                 List chunks = w.theChunkProviderServer != null ? w.theChunkProviderServer.loadedChunks : null;
                 if (chunks != null) {
                     int tam = Math.min(chunks.size(), TETO);

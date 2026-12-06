@@ -55,7 +55,7 @@ public final class Nucleo {
     private final Jogo jogo;
     private final Tempo tempo;
     private final boolean ferramentasTeste;
-    private final Regionizador regionizador = new Regionizador();
+    private final Regionizador regionizador;
     private final LimiteAlertas limite;
     private final ConjuntoLong desconhecidas = new ConjuntoLong(4096);
     /** Ids das regioes que tiveram erro num gancho: ficam protegidas (rodam todo tick). */
@@ -87,6 +87,9 @@ public final class Nucleo {
     private long ultimoRecalcTick = Long.MIN_VALUE / 2;
     private boolean pedidoRecalculo;
     private boolean suspenderTodas;
+    private boolean avisouNomes;
+    /** Ticks depois do inicio em que se avisa, uma vez, de nome de mundo de regioes.raio_por_mundo que nao existe. */
+    static final int TICKS_AVISO_NOMES = 1200;
     private int recalculos;
     private long ultimoRecalcNs;
     private int desconhecidasVistas;
@@ -108,6 +111,7 @@ public final class Nucleo {
 
     public Nucleo(Parametros p, Jogo jogo, Tempo tempo, boolean cortarInicial, boolean ferramentasTeste) {
         this.p = p;
+        this.regionizador = new Regionizador(p.raios); // Degrau C passo 3: raio de juncao por mundo (padrao 3)
         this.jogo = jogo;
         this.tempo = tempo;
         this.cortar = cortarInicial;
@@ -650,7 +654,9 @@ public final class Nucleo {
             suspenderTodas = true; // tabela cheia: nao da para lembrar de todas; seguranca primeiro
             return;
         }
-        int[] rs = m.regioesPerto(di, sx, sz, Regionizador.RAIO_JUNCAO);
+        // Degrau C passo 3: o raio do MUNDO da secao, o mesmo com que o mapa m foi feito; mundo inteiro (sempre-junto ou "mundo"):
+        // a secao nova se juntaria a regiao do mundo de qualquer distancia, entao suspende todas as regioes dele
+        int[] rs = m.mundoInteiroNoIndice(di) ? m.regioesDoIndice(di) : m.regioesPerto(di, sx, sz, m.raioDoIndice(di));
         for (int r : rs) {
             est[r].suspensa = true;
         }
@@ -673,6 +679,12 @@ public final class Nucleo {
         long agoraMs = tempo.milis();
         FotoMundo[] f = jogo.fotografar();
         Mapa novo = regionizador.calcular(f, p.sempreJuntoDimensoes);
+        if (!avisouNomes && tick >= TICKS_AVISO_NOMES) {
+            avisouNomes = true; // mundo com nome que ate agora nao carregou: so aviso (o raio dele fica em 3)
+            for (String s : p.raios.naoResolvidos()) {
+                jogo.log("orcamento: regioes.raio_por_mundo: nenhum mundo carregado se chama '" + s + "' (so aviso; se ele carregar depois o raio passa a valer no proximo calculo)");
+            }
+        }
         // classes de tile por regiao
         List<Map<String, int[]>> hist = new ArrayList<Map<String, int[]>>();
         for (int i = 0; i < novo.nRegioes; i++) {

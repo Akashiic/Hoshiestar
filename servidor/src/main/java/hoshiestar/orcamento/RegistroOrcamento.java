@@ -35,7 +35,7 @@ public final class RegistroOrcamento {
                 cfg.orcamento_picoFracaoPct, cfg.orcamento_nMaximo, cfg.orcamento_recalculoTicks,
                 cfg.orcamento_protegerSpawn, cfg.orcamento_nuncaCortarDimensoes, cfg.orcamento_nuncaCortarAreas,
                 cfg.orcamento_nuncaCortarMods, cfg.orcamento_sempreJuntoDimensoes, cfg.orcamento_cortarComJogador,
-                cfg.orcamento_alertaMs, cfg.orcamento_alertaIntervaloMin, cfg.orcamento_alertaOps, avisos);
+                cfg.orcamento_alertaMs, cfg.orcamento_alertaIntervaloMin, cfg.orcamento_alertaOps, cfg.regioes_raioPorMundo, avisos);
         String modo = cfg.orcamento_modo == null ? "" : cfg.orcamento_modo.trim().toLowerCase(Locale.ROOT);
         boolean cortar = modo.equals("cortar");
         if (!modo.equals("medir") && !modo.equals("cortar")) {
