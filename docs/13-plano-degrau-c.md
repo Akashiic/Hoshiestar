@@ -710,6 +710,27 @@ do 21, e é o caminho já testado); ou (ii) pacote novo compilado com javac 21 `
 pode chamar `VarHandle`; roda no 21; dentro do jar: [NV]). A (ii) não depende do reobf novo, mas acrescenta um segundo
 compilador ao build sem ganho que o C precise.
 
+### 12.6 Resultado do passo 0 (2026-12-06, decisão 61)
+
+**Veredito: "dá"** (os 6 itens passaram; relatórios `/srv/hoshie/investiga/java21-passo0.md` e `java21-passo0-boot.md`).
+O que muda no texto acima, para os passos seguintes:
+- **SpecialSource com ASM ≥ 9.9.1** (o 9.4 recusa a classe 65; o 9.8 do `buildSrc` citado na §12.2 **não foi testado**),
+  sempre com `--live` (sem ele o campo herdado fica com o nome MCP, sem erro) e com o checador de nomes MCP no jar.
+- **Nenhum gancho de correção (`ResolvedorDeGanchos`) no pacote 65**: o leitor ASM5 não lê classe 65 com classe aninhada
+  e daria "gancho ausente" com motivo errado. Ganchos seguem em 52 (§12.5).
+- **Item 3, critério de pares (vale para o passo 11):** o despejo do RFB varia entre boots iguais (classes carregadas ou
+  não; DragonAPI alterna entre os estágios 065 e 068; saída do mixin Proxy muda). O critério passa a ser: **mesmo hash
+  de saída depois de cada transformador, só nas classes em comum**, comparado com **dois** boots de controle.
+- `build.sh` nesta máquina precisa de `--github-raw`; cópia de workspace precisa de `sed` nos caminhos absolutos de
+  `eclipse/cauldron/build.gradle`.
+- **Dono da parte de build do pacote 65** (o protótipo foi descartável): entra como **primeira parte do passo 4**
+  (`implementador` Sonnet escreve, `revisor` Opus revisa): conjunto de fontes `hoshiestar.j21`, etapa javac 21 no
+  `build.sh` (depois do reobf) e no `servidor/test.sh`, fachada 52 com o interruptor `hoshie.j21` (desligado = porta
+  recusa ligar, com motivo), exclusão do prefixo em `CrucibleCoremodHook`, `CompiladorJ8` com prazo e variante 21
+  (pendência 30). A parte do **SpecialSource** (adaptadores que citam o Minecraft) entra no **passo 5**.
+- Jar de controle guardado fora do Git em `/srv/hoshie/jars/` (e o jar de cada passo aceito), para "CRC igual ao
+  controle" e "mundo igual ao jar anterior".
+
 ## 13. Passos de implementação (item 7)
 
 **Regras de todos os passos:**
