@@ -11,7 +11,7 @@ Nada foi apagado: o que saiu foi movido para `mods-REMOVIDOS-HOSHIESTAR/` dentro
 
 | | Antes (pacote do servidor) | Depois (base-68) |
 |---|---|---|
-| Arquivos em `mods/` (jar/zip/litemod) | 227 | 240 (238 em `mods/` + JourneyMap e o TrackingFix dele, guardados em `mods-REMOVIDOS-HOSHIESTAR/teste-sem-jm/` para o teste da §9) |
+| Arquivos em `mods/` (jar/zip/litemod) | 227 | 238 (240 da sincronização menos o JourneyMap e o TrackingFix dele, que ficam fora por decisão do admin, §9) |
 | Mods com versão trocada | | 19 |
 | Mods novos | | 13 |
 | Mods só do servidor (mantidos) | 35 | 35 |
@@ -74,7 +74,7 @@ ReactorCraft-PTBR-Format-Fix, SplashThreadCompat, Void-Sky-Fix, AkashicBackpackC
 AkashicDisconnectFix, AkashicNEIArcaneShapelessFix, ReAuth, Angelica, cruciblerpf,
 `carpentersblocks/CarpentersBlocksCachedResources.zip`.
 
-**Entraram e saíram porque quebram o servidor (4, decisão do admin, pergunta no fim):**
+**Entraram e saíram porque quebram o servidor (4). Decisão do admin (2026-12-06): os quatro ficam fora do servidor.**
 
 | Mod | O que aconteceu no boot da cópia de teste | Log guardado na cópia |
 |---|---|---|
@@ -85,7 +85,9 @@ AkashicDisconnectFix, AkashicNEIArcaneShapelessFix, ReAuth, Angelica, cruciblerp
 
 jarjar e archaicfix são opcionais (o cliente entra sem eles no servidor). ChromaticExpansion e betterp2p
 são de conteúdo: o cliente que tem esses mods entra mesmo assim (mod só do cliente faltando no servidor é
-aceito pelo FML), mas o conteúdo deles não funciona no servidor.
+aceito pelo FML), mas o conteúdo deles não funciona no servidor. ChromaticExpansion é mod do admin: fica fora
+por enquanto e volta quando a classe de cliente for tirada da construção (o admin manda o repositório;
+pendência 27).
 
 ## 5. Mods só do servidor (35): todos ficaram
 
@@ -93,8 +95,8 @@ Os 35 são só de servidor: os 20 que têm `@Mod` aceitam qualquer versão do ou
 (`acceptableRemoteVersions="*"`), os outros 15 não têm `@Mod`, e nenhum registra bloco, item ou entidade.
 Lista: os mods `Akashic-*` de correção de servidor, BCLForgeLib, BukkitBridge, EventHelper, FoamFix,
 akashicbigdimlogin, lwjgl3ify, spark e wPatcher (tabela B de `/srv/hoshie/comparacao/classificacao.md`).
-Nenhum foi perguntado ao admin, porque nenhum precisa estar no cliente. Exceção temporária: o
-`Akashic-JourneyMap-Crucible-TrackingFix` saiu junto com o JourneyMap no teste da §9 e volta com ele.
+Nenhum foi perguntado ao admin, porque nenhum precisa estar no cliente. Exceção: o
+`Akashic-JourneyMap-Crucible-TrackingFix` saiu junto com o JourneyMap (decisão do admin, §9).
 
 ## 6. Plugins removidos e segredos trocados (só na cópia de teste)
 
@@ -165,6 +167,10 @@ Saídas (decisão do admin): (a) JourneyMap com a cópia do DFU renomeada dentro
 embutida no `server.jar` com trava SHA-256, ou jar novo do autor); (b) tirar o JourneyMap do servidor
 (perde os recursos de servidor dele; o cliente com JourneyMap entra igual). Desligar só o envio de
 waypoints não resolve, porque o salvamento passa pelo mesmo codec.
+
+**Decisão do admin (2026-12-06): opção (b), JourneyMap fora do servidor** (junto com o
+`Akashic-JourneyMap-Crucible-TrackingFix`, que só serve a ele). A opção (a) ficou para depois do 1.0, na
+issue #14 (enhancement).
 
 ## 10. O que não foi verificado
 
