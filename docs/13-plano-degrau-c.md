@@ -211,6 +211,12 @@ mesma, como hoje (pela guarda do B), e conta. Isto **alarga** a exceção (b) da
 - **O que fica sem cobertura:** `ReentrantLock`, trava de leitura e escrita, semáforo, espera por condição. Com uma delas,
   o caso que trava continua possível (no modelo, cenário 1b, travou: risco 15).
 
+**Exceção registrada: órfã provável carrega fora da principal** (admin, 2026-12-07; item 6 do relato do passo 4).
+Um pedido que a porta reconhece como órfã provável (corpo "sem finally" com a pilha da thread vazia) carrega na própria
+thread que pediu, como hoje, e conta. Não cria espera nova e a thread acabou de passar pela guarda do B (CPS:176). No
+caminho de `CW.loadChunk`, órfã, recuo, boot, `contar` e parada também carregam sem a guarda do B, como hoje; o passo 6
+decide se o invólucro de CW chama a guarda sempre.
+
 **Diferença do Degrau B [V-pré]:** no B essas exceções só valem com a fase rodando (`Barreira.portao` devolve "direto"
 fora de `RODANDO`, `Barreira.java:817-818`). Na porta elas valem **sempre** que o modo for `principal` ou `corrigir`.
 
@@ -254,6 +260,14 @@ mudar a classe. Pergunta A2 na §21.
   (`FaseParalela.java:695` [V]); o trecho de `FaseParalela.guarda` entre a entrada e o portão não foi lido [D]. O que a
   guarda devolve para thread de fora e a forma exata da chamada: passo 6, com o `revisor-concorrencia`. Assim a carga de
   fora nunca roda com a fase aberta (modelo, §23).
+- **Toda volta olha o mapa de novo antes de carregar** (admin, 2026-12-07; achado importante da rodada 2 da revisão do
+  passo 4). Vale em qualquer caminho (CPS e `CW.loadChunk`) e para toda volta: prazo, bandeira (c), rebaixamento, regra
+  A10 e trava. Enquanto a thread de fora esperava, a principal pode ter carregado o mesmo chunk por conta própria; se a
+  volta carregar sem olhar, o `callStage2` publica um segundo objeto por cima (`ChunkIOProvider.java:46` põe no mapa sem
+  conferir e chama `onChunkLoad` de novo): bloco perdido e entidade em dobro. Se o chunk já está no mapa, a volta usa
+  esse objeto e não carrega. Nos caminhos de CPS isso sai de graça ao voltar pelo começo de `CPS.loadChunk`/`provideChunk`;
+  em `CW.loadChunk` a volta precisa olhar o mapa de forma explícita. O núcleo do passo 4 devolve à volta "refaça do
+  começo" (ou o contrato obriga quem chama a reler o mapa), com o mundo falso fazendo igual, um teste e uma mutação.
 - **Custo para a principal (corrigido):** se a principal espera a própria thread de fora (`Future.get`), ela fica parada
   até o prazo a cada pedido dessa thread. Isso **é pior que hoje** (hoje a thread carrega na hora; no modelo, com prazo de
   400 ms, a principal ficou parada 405 ms, §23). Mitigação: depois de um prazo vencido, a thread fica marcada por
@@ -296,6 +310,12 @@ mudar a classe. Pergunta A2 na §21.
     dados do ChunkAPI [NV]. O agendador de geração do Hodgepodge pede chunk no tick do `PlayerManager`, não na etapa 1.
 - **Regra que vale em todo modo** (ressalva 31e): o pedido aninhado **nunca espera o próprio estado**. A thread esperaria
   a si mesma.
+- **Pendência (admin, 2026-12-07; I5 do contrato do passo 4):** um aninhado verdadeiro dentro de um corpo "sem finally"
+  com a pilha vazia (Galacticraft `BlockVec3.getTileEntityForce` chamando `originalLoadChunk` direto) é visto como órfã
+  provável. Na rodada 1 ele entregava e esperava a principal até o prazo (717 ms na sonda do revisor): não trava (espera
+  a principal, não a si mesma), mas fere "aninhado nunca espera". Desde a rodada 2 ele carrega na própria thread (exceção
+  da órfã, §3.2), mas segue contado como órfã e não como aninhado, e o caso da marca de cruzado (sonda V2) ainda o
+  esconde. Fica como pendência; o passo 6 mede no modpack se o caso acontece.
 - **Regra geral da opção (b) (corrigida na revisão):** o erro é uma classe nossa que estende `Error`, não `Exception`.
   Motivo: o pedido aninhado da etapa 2 nasce dentro do `readFromNBT` de entidade ou de tile, e `EntityList.java:175` e
   `TileEntity.java:134` têm `catch (Exception)` que registra "has thrown an exception during loading" e **anula a
