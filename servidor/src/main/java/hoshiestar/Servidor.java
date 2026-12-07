@@ -78,6 +78,13 @@ public final class Servidor {
             Log.erro("nao consegui registrar o subcomando hoshie porta", t);
         }
         try {
+            if (hoshiestar.porta.InjecaoPorta.TESTE) { // so com -Dhoshiestar.porta.teste=true: sem ele nem inicializa InjecaoJogo (o texto longo de 140 KB)
+                hoshiestar.porta.InjecaoJogo.instalar(); // ferramentas de teste da porta (passo 2 do Degrau C)
+            }
+        } catch (Throwable t) {
+            Log.erro("nao consegui instalar as ferramentas de teste da porta", t);
+        }
+        try {
             hoshiestar.mekanism.Mekanism.aoIniciarServidor(); // subcomando "hoshie mekanism"
         } catch (Throwable t) {
             Log.erro("nao consegui registrar o subcomando hoshie mekanism", t);

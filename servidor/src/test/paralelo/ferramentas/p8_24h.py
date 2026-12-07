@@ -80,6 +80,13 @@ _RE_CRASH = re.compile(r"Exception in server tick loop|This crash report has bee
                        r"A fatal error has been detected|Server crash|Could not save crash report")
 _RE_OOM = re.compile(r"OutOfMemoryError")
 _RE_DEADLOCK = re.compile(r"[Dd]eadlock")
+# Hoshiestar (Degrau C, passo 2): o relatorio do vigia (watchdog) e UMA mensagem de varias linhas: cabecalho '[vigia] TICK LENTO #N: ...',
+# amostras de pilha ('    at hoshiestar...' do proprio vigia e do que ele viu na thread) e a linha final '  Arquivo: ...'. Os quadros dentro dele
+# nao sao excecao nossa (falso positivo do bloco 8 do teste do Degrau B). O bloco vai do cabecalho ate a linha 'Arquivo:' ou ate o proximo
+# registro do log (linha que comeca com '[HH:MM:SS]').
+_RE_CABECALHO_VIGIA = re.compile(r"\[vigia\] TICK LENTO #\d+")
+_RE_ARQUIVO_VIGIA = re.compile(r"^\s+Arquivo:")
+_RE_REGISTRO_NOVO = re.compile(r"^\[\d\d:\d\d:\d\d\]")
 CHAVES_LOG = ("nossa", "excecao", "cant_keep_up", "vigia", "crash", "oom", "deadlock", "linhas", "conhecida")
 # Mensagens NOSSAS conhecidas e normais (nao contam como erro; contam em `conhecida`). Cada entrada tem de ser vista num boot sem problema.
 # Boot: o paralelo diz que a coleta de fatos roda no "Done" (aviso do RFB-Main antes de o servidor ficar pronto; confirmado no ensaio do p8).
@@ -91,15 +98,26 @@ class ClassificadorLog:
     'hoshie paralelo estado' imprime 'emergencias (erro nosso) 0'. `nossa` = frame de pilha em pacote hoshiestar, ou linha do
     [Hoshiestar] em nivel ERROR/SEVERE/FATAL, ou em WARN fora do [vigia] (o TICK LENTO do vigia e aviso normal e vai em `vigia`)."""
 
-    def __init__(self, guardar=60):
+    def __init__(self, guardar=60, em_vigia=False):
         self.c = {k: 0 for k in CHAVES_LOG}
         self.nossas = []
         self.guardar = guardar
+        self.em_vigia = em_vigia      # True: a linha anterior estava dentro de um relatorio do vigia que ainda nao acabou
 
     def alimenta(self, l):
         self.c["linhas"] += 1
         if "sendRawMessage" in l:
             return
+        if _RE_CABECALHO_VIGIA.search(l):
+            self.em_vigia = True
+        elif self.em_vigia and _RE_REGISTRO_NOVO.match(l):
+            self.em_vigia = False
+        if self.em_vigia:
+            if _RE_ARQUIVO_VIGIA.match(l):
+                self.em_vigia = False
+            if _RE_CABECALHO_VIGIA.search(l) and "[Hoshiestar]" in l:
+                self.c["vigia"] += 1
+            return                # o resto do relatorio (pilhas, contexto, mods) nao e erro nem excecao nossa
         nossa = False
         if "[Hoshiestar]" in l and any(c in l for c in CONHECIDAS):
             self.c["conhecida"] += 1
@@ -133,16 +151,21 @@ def classificar_log(texto):
     return cl.c, cl.nossas
 
 
+_EM_VIGIA = {}
+
+
 def varrer_log(caminho, offset, guardar=60):
     """Classifica o console.log a partir de `offset` (bytes). Devolve (contagens, linhas nossas, novo offset). So consome linhas
     completas. Se o arquivo ficou menor que o offset (foi trocado), recomeca do zero."""
-    cl = ClassificadorLog(guardar)
+    # Hoshiestar (passo 2 do C): o relatorio do vigia pode ser partido entre duas chamadas; o estado "dentro do relatorio" fica por arquivo
+    cl = ClassificadorLog(guardar, _EM_VIGIA.get(caminho, False))
     try:
         tam = os.path.getsize(caminho)
     except OSError:
         return cl.c, cl.nossas, offset
     if tam < offset:
         offset = 0
+        cl.em_vigia = False
     novo = offset
     with open(caminho, "rb") as f:
         f.seek(offset)
@@ -154,6 +177,7 @@ def varrer_log(caminho, offset, guardar=60):
                 break
             novo += len(lin)
             cl.alimenta(lin.decode("utf-8", "replace"))
+    _EM_VIGIA[caminho] = cl.em_vigia
     return cl.c, cl.nossas, novo
 
 
@@ -480,6 +504,18 @@ def tamanho_pasta(p):
 # ------------------------------------------------------------------------------------------------- o driver
 
 
+def opcao_jfr_na_jvm(arquivo, maxsize, maxage, nome="p8"):
+    """Hoshiestar (Degrau C, passo 2; relatorio do B 6.5 item 4): linha de -XX:StartFlightRecording para ligar o JFR JUNTO com a JVM (nunca
+    spark; nunca o 'JFR.start' com o servidor ja rodando, que no teste 8 coincidiu com o tick lento do t0). Vai por JAVA_TOOL_OPTIONS, que
+    se separa por espaco: caminho com espaco ou virgula nao serve (devolve None e o driver cai no JFR.start de antes). Mesmo nome (p8) e
+    mesmos limites do JFR.start antigo, para JFR.dump e JFR.stop seguirem valendo; jdk.ThreadSleep desligado pelo motivo de jfr_inicia.
+    Linha conferida num java 21 (JFR.start com 'jdk.ThreadSleep#enabled=false' gerou 0 evento); no JDK do servidor de teste: o mesmo java 21."""
+    if arquivo is None or any(c in arquivo for c in " ,\t\n"):
+        return None
+    return ("-XX:StartFlightRecording=name=%s,settings=default,disk=true,maxsize=%s,maxage=%s,dumponexit=true,filename=%s,"
+            "jdk.ThreadSleep#enabled=false" % (nome, maxsize, maxage, arquivo))
+
+
 class Jar:
     """O que r.ligar espera em `a` (jar, raiz, memoria)."""
 
@@ -603,8 +639,19 @@ class Driver:
         p = r.pids_da(self.copia)
         return p[0] if p else None
 
+    def arquivo_jfr(self):
+        return self.saida + "/jfr/p8-final.jfr"
+
+    def jfr_junto(self):
+        """Linha do JFR na JVM (ou None: desligado com --jfr-depois, ou caminho que nao cabe em JAVA_TOOL_OPTIONS)."""
+        P = self.P
+        if P.get("jfr_depois"):
+            return None
+        return opcao_jfr_na_jvm(self.arquivo_jfr(), P.get("jfr_max", "800m"), P.get("jfr_idade", "26h"))
+
     def props(self):
-        return ["-Dhoshiestar.orcamento.teste=true"] + list(self.P.get("prop") or [])
+        extra = [self.jfr_junto()]
+        return ["-Dhoshiestar.orcamento.teste=true"] + list(self.P.get("prop") or []) + [e for e in extra if e]
 
     def ligar(self, rotulo):
         """Liga o jar na copia (sem restaurar nada). Move o console.log anterior para a saida (r.ligar apaga o da copia)."""
@@ -612,6 +659,9 @@ class Driver:
             destino = "%s/geral/console-anterior-%s.log.gz" % (self.saida, time.strftime("%H%M%S"))
             with open(self.cl, "rb") as f, gzip.open(destino, "wb") as g:
                 shutil.copyfileobj(f, g)
+        jfr_ant = self.arquivo_jfr()
+        if self.jfr_junto() and os.path.exists(jfr_ant):      # a JVM nova grava no mesmo nome ao sair: guarda o da JVM anterior
+            os.replace(jfr_ant, "%s/jfr/p8-anterior-%s.jfr" % (self.saida, time.strftime("%H%M%S")))
         try:
             sha = r.ligar(Jar(self.P["jar"], self.P["raiz"], self.P["memoria"]), self.copia, self.props())
         except SystemExit as e:
@@ -978,6 +1028,18 @@ class Driver:
         pid = self.pid()
         P = self.P
         arq = self.saida + "/jfr/p8-final.jfr"
+        if self.jfr_junto():
+            # JFR ja ligado na linha de comando da JVM (props): aqui so confere que a gravacao 'p8' existe. Nao faz JFR.start.
+            rc, out = jcmd(pid, "JFR.check", "name=p8")
+            open(self.ger + "/jfr-start.txt", "w").write(out)
+            ok = rc == 0 and "p8" in out and "running" in out
+            self.est["jfr"] = dict(rc=rc, arquivo=arq, maxsize=P.get("jfr_max"), maxage=P.get("jfr_idade"), sem_threadsleep=True, junto_com_a_jvm=True,
+                                   texto=out.strip()[:300])
+            self.log("JFR ligado junto com a JVM; JFR.check rc=%s: %s" % (rc, "gravando" if ok else out.strip()[:200]))
+            if not ok:
+                self.alerta("JFR da linha de comando nao esta gravando: %s" % out.strip()[:200])
+            self.salvar()
+            return
         rc, out = jcmd(pid, "JFR.start", "name=p8", "settings=default", "maxsize=" + P["jfr_max"], "maxage=" + P["jfr_idade"],
                        "disk=true", "dumponexit=true", "filename=" + arq, "jdk.ThreadSleep#enabled=false")
         open(self.ger + "/jfr-start.txt", "w").write(out)
@@ -1821,7 +1883,7 @@ def montar_parametros(a):
     return dict(jar=os.path.abspath(a.jar), copia=os.path.abspath(a.copia), base=base, origem=os.path.abspath(a.origem) if a.origem else None,
                 semear_de=os.path.abspath(a.semear_de) if a.semear_de else None, raiz=os.path.abspath(a.raiz), memoria=a.memoria,
                 duracao_s=duracao_s(a.duracao), intervalo_s=duracao_s(a.intervalo), modo=a.modo, threads=a.threads, visao=a.visao,
-                andarilhos=a.andarilhos, velocidade=a.velocidade, jfr_max=a.jfr_max, jfr_idade=a.jfr_idade, min_disco_gib=a.min_disco_gib,
+                andarilhos=a.andarilhos, velocidade=a.velocidade, jfr_max=a.jfr_max, jfr_idade=a.jfr_idade, jfr_depois=a.jfr_depois, min_disco_gib=a.min_disco_gib,
                 console_max_gib=a.console_max_gib, religar=(not a.sem_religar) and (bloco_de is None or a.religar_no_fim), bloco_de=bloco_de, religar_s=duracao_s(a.religar_tempo), kill_se_travar=a.kill_se_travar,
                 prop=a.prop, teste_sair_apos_foto=a.teste_sair_apos_foto,
                 carga=dict(ligada=(not a.sem_carga) and a.carga_bases > 0, bases=a.carga_bases, kits=a.carga_kits))
@@ -1846,6 +1908,7 @@ def criar_parser():
     ap.add_argument("--velocidade", type=float, default=8.0)
     ap.add_argument("--jfr-max", default="800m", help="maxsize do JFR (so sobra o trecho final se encher)")
     ap.add_argument("--jfr-idade", default="26h")
+    ap.add_argument("--jfr-depois", action="store_true", help="liga o JFR com 'JFR.start' depois do boot (como no Degrau B); padrao: junto com a JVM")
     ap.add_argument("--min-disco-gib", type=float, default=3.0, help="abaixo disto o driver para com 'stop'")
     ap.add_argument("--console-max-gib", type=float, default=3.0)
     ap.add_argument("--sem-religar", action="store_true")

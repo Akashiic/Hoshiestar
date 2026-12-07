@@ -27,7 +27,7 @@ import java.nio.file.Files;
 /**
  * Degrau C, passo 3, no estilo do TesteParaleloBytecode: os tres interruptores de {@link Porta} sao
  * {@code public static final boolean}, atribuidos so no inicializador estatico; as classes da porta e do leitor das listas
- * nao citam o Minecraft nem o Bukkit (so {@code ComandoPortaJogo}, que nao entra nesta pasta). Com a segunda pasta (classes
+ * nao citam o Minecraft nem o Bukkit (so {@code ComandoPortaJogo} e {@code InjecaoJogo}, que nao entram nesta pasta). Com a segunda pasta (classes
  * do build rapido), confere tambem que o comando do jogo foi construido. {@code TestePortaBytecode <classes do teste> [<classes do build>]}.
  */
 public final class TestePortaBytecode {
@@ -44,6 +44,8 @@ public final class TestePortaBytecode {
                 File jogo = new File(args[1]);
                 interruptores(v, jogo);
                 v.sim(new File(jogo, "hoshiestar/porta/ComandoPortaJogo.class").isFile(), "(build) ComandoPortaJogo construido");
+                v.sim(new File(jogo, "hoshiestar/porta/InjecaoJogo.class").isFile(), "(build) InjecaoJogo construido");
+                injecao(v, jogo);
                 semMinecraft(v, jogo);
             } else {
                 System.out.println("  AVISO: parte do build rapido PULADA (sem a pasta de classes)");
@@ -80,6 +82,31 @@ public final class TestePortaBytecode {
         }
     }
 
+    /** Passo 2: o interruptor das ferramentas e 'public static final boolean' atribuido so no <clinit>; o servidor so o consulta antes de chamar. */
+    static void injecao(Verifica v, File dir) throws Exception {
+        ClassNode p = new ClassNode();
+        new ClassReader(Files.readAllBytes(new File(dir, "hoshiestar/porta/InjecaoPorta.class").toPath())).accept(p, 0);
+        int achados = 0;
+        for (FieldNode f : p.fields) {
+            if (f.name.equals("TESTE")) {
+                achados++;
+                v.sim((f.access & Opcodes.ACC_STATIC) != 0 && (f.access & Opcodes.ACC_FINAL) != 0 && (f.access & Opcodes.ACC_PUBLIC) != 0 && f.desc.equals("Z"),
+                        "InjecaoPorta.TESTE e 'public static final boolean'");
+            }
+        }
+        v.igual(1, achados, "um campo TESTE");
+        int puts = 0;
+        for (MethodNode m : p.methods) {
+            for (AbstractInsnNode i : m.instructions.toArray()) {
+                if (i.getOpcode() == Opcodes.PUTSTATIC && ((FieldInsnNode) i).name.equals("TESTE")) {
+                    puts++;
+                    v.igual("<clinit>", m.name, "TESTE so e atribuido no inicializador estatico");
+                }
+            }
+        }
+        v.igual(1, puts, "TESTE e atribuido uma vez");
+    }
+
     static void semMinecraft(Verifica v, File dir) throws Exception {
         String[] pastas = {"hoshiestar/porta", "hoshiestar/regioes"};
         int vistas = 0;
@@ -89,7 +116,7 @@ public final class TestePortaBytecode {
                 continue;
             }
             for (File f : fs) {
-                if (!f.getName().endsWith(".class") || f.getName().startsWith("ComandoPortaJogo") || f.getName().startsWith("Teste")) {
+                if (!f.getName().endsWith(".class") || f.getName().startsWith("ComandoPortaJogo") || f.getName().startsWith("InjecaoJogo") || f.getName().startsWith("Teste")) {
                     continue;
                 }
                 vistas++;

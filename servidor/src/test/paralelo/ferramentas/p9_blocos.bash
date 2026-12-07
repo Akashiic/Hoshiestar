@@ -19,4 +19,16 @@ export P9_CWD="$PWD"
 cd /
 setsid -f nohup python3 -u "$AQUI/p9_blocos.py" "$RAIZ" "$@" >> "$RAIZ/executor.log" 2>&1 < /dev/null
 sleep 4
-echo "executor iniciado em segundo plano; pid $(cat "$RAIZ/executor.pid" 2>/dev/null || echo '?'); log: $RAIZ/executor.log; progresso: $RAIZ/progresso.txt"
+# Hoshiestar (passo 2 do C): confere o arranque; o executor que morre logo (argumento ruim, trava ocupada) nao pode parecer iniciado
+NOVO_PID="$(cat "$RAIZ/executor.pid" 2>/dev/null || true)"
+if [[ -n "$PID_ANTIGO" && "$NOVO_PID" == "$PID_ANTIGO" ]]; then
+  echo "ERRO: o executor novo nao gravou o pid (trava da pasta ocupada?): o executor.pid ainda e o antigo ($PID_ANTIGO); ultimas linhas de $RAIZ/executor.log:" >&2
+  tail -n 15 "$RAIZ/executor.log" >&2 || true
+  exit 2
+fi
+if [[ -z "$NOVO_PID" ]] || ! kill -0 "$NOVO_PID" 2>/dev/null || ! tr '\0' ' ' < "/proc/$NOVO_PID/cmdline" 2>/dev/null | grep -q "p9_blocos.py"; then
+  echo "ERRO: o executor nao ficou de pe (sem pid vivo de p9_blocos.py); ultimas linhas de $RAIZ/executor.log:" >&2
+  tail -n 15 "$RAIZ/executor.log" >&2 || true
+  exit 2
+fi
+echo "executor iniciado em segundo plano; pid $NOVO_PID; log: $RAIZ/executor.log; progresso: $RAIZ/progresso.txt"

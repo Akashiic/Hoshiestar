@@ -15,7 +15,10 @@
 #      texto de 'hoshie porta';
 #   4. TesteRaioPorMundo: raio 1, 3, 4 e "mundo" no mapa de regioes; secao desconhecida suspende as regioes no raio DO MUNDO e
 #      a G2 do Classificador real do B ve isso;
-#   5. TestePortaBytecode: os interruptores sao public static final; as classes nao citam o Minecraft (e, se o build rapido
+#   5. TesteInjecaoPorta (passo 2): as ferramentas de teste da porta sem Minecraft, rodado DUAS vezes: com
+#      -Dhoshiestar.porta.teste=true (regras de gravacao, alvos armados, comando que so anota, coreografia das threads com uma
+#      "carga" falsa que nunca volta) e sem a propriedade (tudo recusado: desligado = nada acontece);
+#   6. TestePortaBytecode: os interruptores sao public static final; as classes nao citam o Minecraft (e, se o build rapido
 #      ja foi feito, confere o mesmo nas classes dele).
 # Saida 0 = tudo passou.
 set -euo pipefail
@@ -60,7 +63,7 @@ FONTES=$( (cd "$W/src/main/java" && find io/github/crucible/util/config -name '*
              hoshiestar/embutidos/*.java hoshiestar/embutidos/asm/*.java hoshiestar/vigia/IndiceDeJars.java
           ls hoshiestar/regioes/*.java
           ls hoshiestar/orcamento/*.java | grep -v -e GanchosOrcamento -e ComandoOrcamento -e FerramentasMinecraft
-          ls hoshiestar/porta/*.java | grep -v -e ComandoPortaJogo
+          ls hoshiestar/porta/*.java | grep -v -e ComandoPortaJogo -e InjecaoJogo
           ls hoshiestar/paralelo/Classificador.java) \
           | sort | sed "s|^|$W/src/main/java/|")
 "$J8/bin/javac" -nowarn -encoding UTF-8 -source 1.8 -target 1.8 -cp "$CP" -d "$OUT/porta-classes" \
@@ -79,6 +82,9 @@ rodar hoshiestar.porta.TestePortaConfig "$OUT/porta-config"
 rodar hoshiestar.porta.TesteRecusasPorta "$OUT/porta-config"
 popd > /dev/null
 rodar hoshiestar.orcamento.TesteRaioPorMundo
+# passo 2: a mesma classe com e sem a propriedade (TESTE e static final: so vale uma vez por JVM)
+if "$J21/bin/java" -Dhoshiestar.porta.teste=true -cp "$OUT/porta-classes:$CP" hoshiestar.porta.TesteInjecaoPorta ligado; then :; else falhas=$((falhas + 1)); echo "[porta] FALHOU: TesteInjecaoPorta (ligado)"; fi
+if "$J21/bin/java" -cp "$OUT/porta-classes:$CP" hoshiestar.porta.TesteInjecaoPorta desligado; then :; else falhas=$((falhas + 1)); echo "[porta] FALHOU: TesteInjecaoPorta (desligado)"; fi
 if [[ -f "$CLASSES_BUILD/net/minecraft/world/World.class" && -f "$CLASSES_BUILD/hoshiestar/porta/Porta.class" ]]; then
   rodar hoshiestar.porta.TestePortaBytecode "$OUT/porta-classes" "$CLASSES_BUILD"
 else

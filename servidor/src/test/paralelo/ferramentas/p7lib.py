@@ -101,28 +101,64 @@ def conferir_visao_arquivo(copia, view):
     return ok
 
 
-def conferir_visao_jogo(copia, view, limite=150):
+_RE_REGIAO_VISAO = re.compile(r"#(\d+) dim (-?\d+) x (-?\d+)\.\.(-?\d+) z (-?\d+)\.\.(-?\d+) \| (\d+) chunks")
+
+
+def avaliar_visao(txt, view, bots=None):
+    """Funcao pura (sem servidor): le as linhas de 'hoshie regioes' e diz se a visao fixada aparece. Devolve
+    (ok, conferidas [(id, chunks)], ignoradas [(id, chunks, motivo)], bots_sem_regiao [(x, z)]).
+    Hoshiestar (Degrau C, passo 2; defeito 2 do relatorio do B, secao 6.5): a conferencia antiga exigia que NENHUMA regiao da dimensao 0
+    tivesse menos de (2*view+1)^2 chunks, e o chunk (0,0), gerado por algum codigo que nao e a visao de bot, formava uma regiao de 1 chunk e
+    dava alerta falso (blocos 2 e 4). Agora:
+      * `bots` = [(x, z)] posicoes dos bots: so as regioes que contem um bot sao conferidas (minimo (2*view+1)^2 em cada uma); bot cuja
+        regiao nao esta na lista (so as 10 mais pesadas saem) vai em bots_sem_regiao e a conferencia NAO passa (nao conferido nao e ok);
+      * sem `bots`: confere todas as regioes da dimensao 0 menos a de 1 chunk que contem o chunk (0,0).
+    Nos dois casos e preciso que alguma regiao tenha EXATAMENTE (2*view+1)^2 chunks (prova de que e este o valor, e nao um maior)."""
+    esperado = (2 * view + 1) ** 2
+    regs = []
+    for m in _RE_REGIAO_VISAO.finditer(txt):
+        i, dim, x0, x1, z0, z1, n = [int(v) for v in m.groups()]
+        if dim == 0:
+            regs.append((i, x0, x1, z0, z1, n))
+    conferidas, ignoradas, sem = [], [], []
+    if bots:
+        for (i, x0, x1, z0, z1, n) in regs:
+            if any(x0 <= bx <= x1 and z0 <= bz <= z1 for bx, bz in bots):
+                conferidas.append((i, n))
+            else:
+                ignoradas.append((i, n, "sem bot"))
+        sem = [(bx, bz) for bx, bz in bots if not any(x0 <= bx <= x1 and z0 <= bz <= z1 for (_, x0, x1, z0, z1, _) in regs)]
+    else:
+        for (i, x0, x1, z0, z1, n) in regs:
+            if n <= 1 and x0 <= 0 <= x1 and z0 <= 0 <= z1:
+                ignoradas.append((i, n, "so o chunk (0,0)"))
+            else:
+                conferidas.append((i, n))
+    todas = [n for (_, _, _, _, _, n) in regs]
+    ok = bool(conferidas) and not sem and esperado in todas and min(n for _, n in conferidas) >= esperado
+    return ok, conferidas, ignoradas, sem
+
+
+def conferir_visao_jogo(copia, view, limite=150, bots=None):
     """Depois de os bots entrarem: 'hoshie regioes' tem de mostrar (2*view+1)^2 chunks em alguma regiao de 1 bot so e
-    nenhuma com menos que isso (os chunks demoram a carregar: repete ate `limite` s). E o que o JOGO enxerga; se o
-    spigot.yml tivesse outro valor, nenhuma regiao teria exatamente esse numero."""
+    nenhuma conferida com menos que isso (os chunks demoram a carregar: repete ate `limite` s). E o que o JOGO enxerga; se o
+    spigot.yml tivesse outro valor, nenhuma regiao teria exatamente esse numero. Ver avaliar_visao (regioes conferidas, `bots`)."""
     esperado = (2 * view + 1) ** 2
     fim = time.time() + limite
-    cont = []
+    res = (False, [], [], [])
     while True:
         cl = copia + "/console.log"
         n = r.tamanho(cl)
         r.cmd(copia, "hoshie regioes")
         time.sleep(5)
         txt = lido_desde(cl, n)
-        cont = [int(m.group(1)) for m in re.finditer(r"#\d+ dim 0 x -?\d+\.\.-?\d+ z -?\d+\.\.-?\d+ \| (\d+) chunks", txt)]
-        if cont and esperado in cont and min(cont) >= esperado:
-            break
-        if time.time() > fim:
+        res = avaliar_visao(txt, view, bots)
+        if res[0] or time.time() > fim:
             break
         time.sleep(10)
-    ok = bool(cont) and esperado in cont and min(cont) >= esperado
-    r.log("visao fixada (jogo): chunks por regiao %s; esperado %d numa regiao de 1 bot e nenhuma abaixo: %s" % (
-        sorted(cont), esperado, "ok" if ok else "FALHOU"))
+    ok, conf, ign, sem = res
+    r.log("visao fixada (jogo): chunks por regiao conferida %s; ignoradas (nao conferidas) %s; bots sem regiao na lista %s; esperado %d numa regiao de 1 bot e nenhuma conferida abaixo: %s" % (
+        sorted(c for _, c in conf), ["#%d (%d chunks, %s)" % t for t in ign], sem, esperado, "ok" if ok else "FALHOU"))
     return ok
 
 

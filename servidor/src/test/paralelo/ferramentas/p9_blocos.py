@@ -160,6 +160,24 @@ def inclinacao_do_heap(serie):
     return P8.inclinacao([x for x, _ in pts], [y for _, y in pts]), len(pts)
 
 
+def hora_do_progresso_mais_nova(caminho, linha_hora_nova):
+    """True se vale gravar: o arquivo nao existe, esta ilegivel, ou a hora dele ('hora: AAAA-MM-DD HH:MM:SS', texto que ordena como data)
+    e menor ou igual a nova."""
+    try:
+        with open(caminho, errors="replace") as f:
+            antiga = f.readline().strip()
+    except OSError:
+        return True
+    if not antiga.startswith("hora: ") or not linha_hora_nova.startswith("hora: "):
+        return True
+    return linha_hora_nova.strip() >= antiga
+
+
+def heap_invalidos(serie):
+    """Quantas leituras de heap da serie foram marcadas invalidas (valida = False): GC pulado ou regioes jovens que nao cairam."""
+    return sum(1 for p in serie if (p.get("memoria") or {}).get("valida") is False)
+
+
 def horas_continuas(b, serie):
     """Horas de servidor seguidas de um bloco: as horas gravadas (limpo/falhou) ou, no cortado, ate a ultima foto (limite inferior)."""
     if b.get("horas") is not None:
@@ -277,7 +295,9 @@ def resumo_final(blocos, vidas=None, alvo_h=None):
     L_.append("INCLINACAO DO HEAP POR BLOCO (vivos depois de GC; MiB/h; so informativo, o criterio de vazamento esta no resumo de cada bloco)")
     for b, est, serie, fotos, txt in dados:
         sl, n = inclinacao_do_heap(serie)
-        L_.append("  %s: %s (%d pontos)" % (b.get("nome"), "%.1f MiB/h" % sl if sl is not None else "pontos insuficientes", n))
+        inval = heap_invalidos(serie)       # Hoshiestar (passo 2 do C): o agregador agora conta as leituras invalidas que deixou de fora
+        L_.append("  %s: %s (%d pontos%s)" % (b.get("nome"), "%.1f MiB/h" % sl if sl is not None else "pontos insuficientes", n,
+                                              "; %d leitura(s) invalida(s) fora da conta" % inval if inval else ""))
     melhor = max(((horas_continuas(b, serie), b.get("nome")) for b, est, serie, fotos, txt in dados), default=((0.0, ""), ""), key=lambda x: x[0][0])
     L_.append("")
     L_.append("MAIOR JANELA CONTINUA: %.2f h (%s; bloco %s)" % (melhor[0][0], melhor[0][1], melhor[1]))
@@ -385,7 +405,11 @@ class Executor:
         if e.get("erro"):
             L_.append("ERRO: %s" % e["erro"])
         try:
-            P8.escrever_atomico(self.raiz + "/progresso.txt", "\n".join(L_) + "\n")
+            # Hoshiestar (passo 2 do C): progresso.txt nao volta no tempo (um executor/driver antigo, ainda vivo, nao regrava hora mais velha)
+            caminho = self.raiz + "/progresso.txt"
+            if not hora_do_progresso_mais_nova(caminho, L_[0]):
+                return
+            P8.escrever_atomico(caminho, "\n".join(L_) + "\n")
         except OSError:
             pass
 
@@ -634,6 +658,18 @@ def montar_argumentos(a, resto):
                 driver_extra=extra)
 
 
+def trava_da_copia(copia):
+    """flock em <copia>.executor.lock (ao lado da copia, fora dela: nao entra no mundo nem no que o teste compara). Devolve o arquivo aberto
+    (a trava vale enquanto ele estiver aberto) ou None se outro processo ja a segura."""
+    f = open(os.path.realpath(copia) + ".executor.lock", "a+")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
 def main(argv=None):
     a, resto = criar_parser().parse_known_args(argv)
     resolver_caminhos(a, os.environ.get("P9_CWD") or os.getcwd())
@@ -646,6 +682,10 @@ def main(argv=None):
         sys.exit("ERRO: ja ha um executor rodando nesta pasta (%s/executor.lock)" % raiz)
     lockf.write("%d\n" % os.getpid())
     lockf.flush()
+    # Hoshiestar (passo 2 do C): trava tambem por COPIA (a da pasta raiz nao impede dois executores de raizes diferentes na mesma copia)
+    trava_copia = trava_da_copia(a.copia)
+    if trava_copia is None:
+        sys.exit("ERRO: ja ha um executor usando a copia %s (trava %s.executor.lock)" % (a.copia, os.path.realpath(a.copia)))
     P8.escrever_atomico(raiz + "/executor.pid", "%d\n" % os.getpid())
     ex = Executor(montar_argumentos(a, resto))
     try:

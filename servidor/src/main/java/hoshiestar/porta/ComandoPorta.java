@@ -20,7 +20,7 @@ import java.util.Locale;
 /**
  * O texto do {@code hoshie porta} (Degrau C, passo 3: esqueleto). {@code estado} mostra as chaves efetivas por mundo e os
  * motivos de recusa; o resto responde "ainda nao implementado (passo N)" (numeros da tabela da secao 13 do plano: contadores,
- * pilhas e quem = passo 5; modo = passo 6; injetar = passo 2). Funcao pura sobre os argumentos: nao cita o Minecraft.
+ * pilhas e quem = passo 5; modo = passo 6; injetar = passo 2, so com -Dhoshiestar.porta.teste=true: {@link ComandoInjecao}). Funcao pura sobre os argumentos: nao cita o Minecraft.
  */
 public final class ComandoPorta {
 
@@ -28,8 +28,8 @@ public final class ComandoPorta {
     }
 
     public static String ajuda() {
-        return "porta [estado|pilhas [n]|quem <x> <z>|modo <m>] - porta de carga de chunk (Degrau C): estado = chaves efetivas por mundo e recusas;"
-                + " o resto ainda nao esta implementado";
+        return "porta [estado|pilhas [n]|quem <x> <z>|modo <m>" + (InjecaoPorta.TESTE ? "|injetar <tipo> ... (teste)" : "") + "] - porta de carga de chunk (Degrau C): estado = chaves efetivas por mundo e recusas;"
+                + " o resto ainda nao esta implementado" + (InjecaoPorta.TESTE ? "; injetar = ferramentas de teste do passo 2 (sem argumento: a lista)" : "");
     }
 
     /**
@@ -48,7 +48,9 @@ public final class ComandoPorta {
             } else if (sub.equals("modo")) {
                 o.add("porta modo: ainda nao implementado (passo 6; o modo do hoshiestar.yml vale ate o proximo boot)");
             } else if (sub.equals("injetar")) {
-                o.add("porta injetar: ainda nao implementado (passo 2; so existira com -Dhoshiestar.porta.teste=true)");
+                for (String s : ComandoInjecao.executar(java.util.Arrays.copyOfRange(args, 1, args.length))) {
+                    o.add(s);
+                }
             } else {
                 o.add("uso: hoshie " + ajuda());
             }
@@ -64,6 +66,9 @@ public final class ComandoPorta {
             return;
         }
         o.add("porta: " + Porta.linhaDeEstado());
+        for (String s : InjecaoPorta.linhasDeEstado()) {
+            o.add(s); // so com -Dhoshiestar.porta.teste=true (passo 2)
+        }
         o.add("porta.ligado: " + p.ligado + (p.ligado ? "" : " (nenhum gancho roda; ligue e reinicie)") + "; leitura.ligado: " + p.leituraLigada
                 + "; gravacao.ligado: " + p.gravacaoLigada);
         o.add("porta.modo: " + p.modo + "; mundos: " + (p.mundos.vazia() ? "(todos)" : p.mundos.entradas().toString())

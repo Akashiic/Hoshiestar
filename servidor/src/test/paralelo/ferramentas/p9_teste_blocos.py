@@ -1190,6 +1190,66 @@ def heaps_do_arquivo(caminho):
     return antes, txt.split("--- heap_info depois")[1]
 
 
+class TesteMenoresDaFerramentaDeBlocos(unittest.TestCase):
+    """Degrau C, passo 2: menores do relatorio do B (6.5 item 3): trava por copia, .bash sem conferir arranque, progresso.txt que volta no
+    tempo, teste da leitura de heap que pulava sem os arquivos do bloco 5, agregador que nao contava leituras invalidas."""
+
+    def test_heap_bom_e_ruim_sem_depender_dos_arquivos_do_bloco_5(self):
+        h = lambda n: "  region size 16384K, %d young (%dK), 2 survivors (32768K)\n" % (n, n * 16384)
+        self.assertEqual((P8.ler_regioes_jovens(h(24)), P8.ler_regioes_jovens(h(6))), (24, 6))
+        self.assertTrue(P8.avaliar_leitura_heap(h(24), h(6))[0])                  # os mesmos numeros do memoria-05 real
+        ok, motivo = P8.avaliar_leitura_heap(h(177), h(184))                      # e do memoria-06 real (GC pulado)
+        self.assertFalse(ok)
+        self.assertIn("nao cairam", motivo)
+        ok, motivo = P8.avaliar_leitura_heap(h(24), h(6), linhas_puladas=1)
+        self.assertFalse(ok)
+        self.assertIn("pre-dump GC was skipped", motivo)
+
+    def test_agregador_conta_as_leituras_invalidas(self):
+        mem = lambda v, ok: dict(vivos_bytes=v * 2 ** 20, **({} if ok is None else dict(valida=ok)))
+        serie = [dict(decorrido_s=i * 1800, memoria=mem(v, ok)) for i, (v, ok) in enumerate([(1500, None), (1510, True), (4426, False), (4430, False)])]
+        self.assertEqual(B.heap_invalidos(serie), 2)
+        self.assertEqual(B.heap_invalidos([dict(decorrido_s=0, memoria=mem(1500, None)), dict(decorrido_s=1, memoria={})]), 0)
+        sl, n = B.inclinacao_do_heap(serie)
+        self.assertEqual(n, 2)
+
+    def test_progresso_nao_volta_no_tempo(self):
+        d = tempfile.mkdtemp(prefix="p9prog-")
+        c = d + "/progresso.txt"
+        self.assertTrue(B.hora_do_progresso_mais_nova(c, "hora: 2026-12-06 10:00:00"))          # arquivo ainda nao existe
+        open(c, "w").write("hora: 2026-12-06 10:00:00\nresto\n")
+        self.assertTrue(B.hora_do_progresso_mais_nova(c, "hora: 2026-12-06 10:00:00"))          # igual: grava
+        self.assertTrue(B.hora_do_progresso_mais_nova(c, "hora: 2026-12-06 10:00:01"))
+        self.assertFalse(B.hora_do_progresso_mais_nova(c, "hora: 2026-12-06 09:59:59"))         # mais velha: nao grava
+        open(c, "w").write("lixo\n")
+        self.assertTrue(B.hora_do_progresso_mais_nova(c, "hora: 2026-12-06 09:59:59"))          # ilegivel: nao trava o progresso para sempre
+
+    def test_trava_por_copia(self):
+        d = tempfile.mkdtemp(prefix="p9trava-")
+        os.makedirs(d + "/copia")
+        a = B.trava_da_copia(d + "/copia")
+        self.assertIsNotNone(a)
+        import subprocess
+        r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import p9_blocos as B; sys.exit(0 if B.trava_da_copia(%r) is None else 3)" % (
+            os.path.dirname(os.path.abspath(__file__)), d + "/copia")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(r.returncode, 0, r.stdout)              # outro processo NAO consegue a trava enquanto esta a segura
+        a.close()
+        r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import p9_blocos as B; sys.exit(0 if B.trava_da_copia(%r) is not None else 3)" % (
+            os.path.dirname(os.path.abspath(__file__)), d + "/copia")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(r.returncode, 0, r.stdout)              # solta ao fechar
+        self.assertFalse(os.path.exists(d + "/copia/executor.lock"))        # a trava fica ao lado da copia, nao dentro
+
+    def test_bash_com_executor_que_morre_logo_nao_diz_iniciado(self):
+        import subprocess
+        d = tempfile.mkdtemp(prefix="p9bash-")
+        aqui = os.path.dirname(os.path.abspath(__file__))
+        r = subprocess.run(["bash", aqui + "/p9_blocos.bash", d + "/raiz", "--argumento-que-nao-existe"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           universal_newlines=True, timeout=60)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("nao ficou de pe", r.stdout)
+        self.assertNotIn("executor iniciado", r.stdout)
+
+
 @unittest.skipUnless(os.path.isdir(BLOCO5), "sem os heap_info reais do bloco 5")
 class TesteLeituraDeHeapInvalida(unittest.TestCase):
     """Hoshiestar: GC locker preso pula o GC do histograma ('pre-dump GC was skipped'); o ponto fica invalido e fora do criterio de vazamento."""

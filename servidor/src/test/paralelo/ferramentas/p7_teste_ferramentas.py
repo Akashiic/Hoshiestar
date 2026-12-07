@@ -304,6 +304,78 @@ class TesteDriver24h(unittest.TestCase):
         c, _ = P8.classificar_log(t)
         self.assertEqual((c["nossa"], c["conhecida"]), (1, 1))
 
+    RELATORIO_VIGIA = (
+        "[14:22:58] [Hoshiestar Vigia/WARN] [Hoshiestar]: [Hoshiestar] [vigia] TICK LENTO #7: CONTINUA TRAVADO ha 4144 ms; limite 2000 ms; thread 'Server thread'.\n"
+        "  Entidade em atualizacao: nenhuma\n"
+        "  Amostra 1 (2136 ms depois do inicio do tick; entidade: nenhuma; tile: nenhum):\n"
+        "    at hoshiestar.paralelo.Lote.ticar(Lote.java:179)\n"
+        "    at net.minecraft.server.MinecraftServer.run(MinecraftServer.java:737)\n"
+        "    at java.base/java.lang.Thread.run(Thread.java:1583)\n"
+        "  Amostra 2: pilha igual a anterior\n"
+        "  Ticks lentos sem relatorio: 1 (o maior visto: 3000 ms)\n"
+        "  Arquivo: /x/vigia-t7.txt\n")
+
+    def test_quadros_dentro_do_relatorio_do_vigia_nao_sao_excecao_nossa(self):
+        c, ns = P8.classificar_log(self.RELATORIO_VIGIA)
+        self.assertEqual((c["nossa"], c["excecao"], c["vigia"], ns), (0, 0, 1, []))
+        # depois do relatorio, uma excecao de verdade com quadro nosso continua contando
+        t = self.RELATORIO_VIGIA + ("[14:23:00] [Server thread/ERROR] [Hoshiestar]: [Hoshiestar] [paralelo] emergencia (erro nosso): falha\n"
+                                    "java.lang.IllegalStateException: x\n\tat hoshiestar.paralelo.Lote.ticar(Lote.java:179)\n")
+        c, _ = P8.classificar_log(t)
+        self.assertEqual((c["nossa"], c["excecao"]), (2, 1))
+
+    def test_relatorio_do_vigia_sem_linha_arquivo_acaba_no_proximo_registro(self):
+        t = self.RELATORIO_VIGIA.replace("  Arquivo: /x/vigia-t7.txt\n", "") + (
+            "[14:23:00] [Server thread/INFO]: algo\n\tat hoshiestar.paralelo.Lote.ticar(Lote.java:1)\n")
+        c, _ = P8.classificar_log(t)
+        self.assertEqual(c["nossa"], 1)          # o quadro depois do registro novo ja nao e do vigia
+
+    def test_relatorio_do_vigia_partido_entre_duas_leituras(self):
+        d = tempfile.mkdtemp(prefix="p8vig-")
+        cl = d + "/console.log"
+        linhas = self.RELATORIO_VIGIA.splitlines(True)
+        open(cl, "w").write("".join(linhas[:4]))                 # corta no meio das amostras
+        c1, n1, off = P8.varrer_log(cl, 0)
+        open(cl, "a").write("".join(linhas[4:]))
+        c2, n2, off2 = P8.varrer_log(cl, off)
+        self.assertEqual((c1["nossa"], c2["nossa"], c2["excecao"]), (0, 0, 0))
+        self.assertEqual(off2, os.path.getsize(cl))
+
+    def test_vigia_real_do_boot_de_controle(self):
+        arq = "/srv/hoshie/passo0/boot-controle/console.log"
+        if not os.path.isfile(arq):
+            self.skipTest("sem o console real do passo 0")
+        c, _, _ = P8.varrer_log(arq, 0)
+        self.assertGreater(c["vigia"], 0)
+        self.assertEqual(c["nossa"], 0)
+
+    REGIOES_81 = ("  #1 dim 0 x 0..255 z 0..255 | 1 chunks 0 tiles 0 ents | rodada 0.0 ms (p95 0.0) | N 0 | TPS 20.0 | cortada\n"
+                  "  #2 dim 0 x 1280..1791 z 0..511 | 81 chunks 5 tiles 0 ents | rodada 1.0 ms (p95 1.0) | N 1 | TPS 20.0 | cortada\n"
+                  "  #3 dim 0 x 0..255 z 3072..3327 | 81 chunks 5 tiles 0 ents | rodada 1.0 ms (p95 1.0) | N 1 | TPS 20.0 | cortada\n"
+                  "  #4 dim -1 x 0..255 z 0..255 | 3 chunks 0 tiles 0 ents | rodada 0.0 ms (p95 0.0) | N 0 | TPS 20.0 | cortada\n")
+
+    def test_visao_ignora_a_regiao_so_do_chunk_0_0(self):
+        ok, conf, ign, sem = L.avaliar_visao(self.REGIOES_81, 4)
+        self.assertTrue(ok)
+        self.assertEqual((conf, sem), ([(2, 81), (3, 81)], []))
+        self.assertEqual(ign, [(1, 1, "so o chunk (0,0)")])          # a regiao 4 e de outra dimensao: nem aparece
+
+    def test_visao_continua_falhando_nos_casos_errados(self):
+        self.assertFalse(L.avaliar_visao(self.REGIOES_81, 5)[0])          # visao 5 espera 121: nenhuma regiao tem
+        ruim = self.REGIOES_81.replace("| 81 chunks 5 tiles 0 ents | rodada 1.0 ms (p95 1.0) | N 1 | TPS 20.0 | cortada\n  #3", "| 25 chunks 5 tiles 0 ents | rodada 1.0 ms (p95 1.0) | N 1 | TPS 20.0 | cortada\n  #3")
+        ok, conf, _, _ = L.avaliar_visao(ruim, 4)
+        self.assertFalse(ok)                                                # uma regiao com bot e menos de 81: falha de verdade
+        self.assertIn((2, 25), conf)
+        self.assertFalse(L.avaliar_visao("nada\n", 4)[0])                  # sem linha nenhuma: nao passa
+
+    def test_visao_so_as_regioes_com_bot(self):
+        ok, conf, ign, sem = L.avaliar_visao(self.REGIOES_81, 4, bots=[(1500, 100), (100, 3200)])
+        self.assertEqual((ok, conf, sem), (True, [(2, 81), (3, 81)], []))
+        ok, conf, ign, sem = L.avaliar_visao(self.REGIOES_81, 4, bots=[(1500, 100)])
+        self.assertEqual((ok, conf, [i[0] for i in ign]), (True, [(2, 81)], [1, 3]))
+        ok, _, _, sem = L.avaliar_visao(self.REGIOES_81, 4, bots=[(1500, 100), (9000, 9000)])    # regiao do bot fora da lista: nao conferido
+        self.assertEqual((ok, sem), (False, [(9000, 9000)]))
+
     def test_resposta_de_comando_nao_conta_como_erro_nosso(self):
         t = ("[16:20:00] [Server thread/INFO] [STDOUT]: [org.bukkit.craftbukkit.v1_7_R4.command.CraftConsoleCommandSender:sendRawMessage:26]: "
              "falhas na fase 0; invariantes da fase quebrados 0; emergencias (erro nosso) 0; lotes descartados 0\n")

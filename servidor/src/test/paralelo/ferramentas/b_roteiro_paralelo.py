@@ -5,8 +5,13 @@ mundo; ou mede a mediana do tick. Um servidor de teste por vez. Nunca usa kill.
 
 Subcomandos:
   base      <copia> <saida-mundo> [--bases 16] [--espaco 64] [--hostil sim|nao] [--jar J] [--prop=-Dx=y ...]
+                                [--sem-grade] [--sem-tick-aleatorio]
             liga a copia (mundo plano novo se nao houver mundo), regras fixas (sem mob, sem fogo, sem ciclo do dia, tempo
             limpo), monta a grade com b_monta_paralelo.py, 'save-all', para e copia o mundo para <saida-mundo>.
+            --sem-grade: usa o mundo que JA esta em <copia>/world-test (precisa existir) e NAO monta a grade do Degrau B (para o
+            mundo base do passo 2 do Degrau C: base-68 limpa de mobs e com a montagem posta offline).
+            --sem-tick-aleatorio: tambem 'gamerule randomTickSpeed 0' (corta o crescimento e a neve por sorteio; o efeito em jogo
+            em cada bloco de mod nao foi verificado). Sem a opcao, as regras sao as do Degrau B de sempre.
   congelado <copia> <mundo-base> <saida-mundo> [--ticks 1200] [--jar J] [--prop ...] [--medir N]
             restaura <mundo-base>, liga (com -Dhoshiestar.paralelo.teste=true), opcionalmente mede N leituras do tick,
             pede 'congelar' no tick (Time do level.dat da base + --ticks), espera o congelamento, para e copia o mundo.
@@ -15,8 +20,13 @@ Subcomandos:
             Imprime a mediana do "Mean tick time" geral.
   parar     <copia>
 
-Depois: mundo_comparar.py mca <saida1> <saida2> (tools/ do repositorio) deve dar 0 diferencas para duas execucoes
-desligadas congeladas no mesmo tick (o "pronto quando" do passo 2).
+Cada execucao guarda, junto do mundo, o console.log dela: <saida>.console.log (o 'ligar' apaga o do servidor; sem a copia nao se
+sabe quando cada chunk entrou na fila de descarga). 'congelado' tambem guarda o resultado do comando 'congelar' em <saida>.congelar.txt.
+
+Depois: mundo_comparar.py zero <saida1> <saida2> --saida diferencas.txt (tools/ do repositorio; TODAS as linhas, com rotulo e o
+LastUpdate dos chunks) e, para o criterio por classes, mundo_comparar.py classes <par do candidato> --referencia <classes do jar antigo>.
+Um chunk descarregado em hora diferente entre as duas execucoes (LastUpdate diferente) deixa o ticksLived das entidades dele
+diferente: a ferramenta nao consegue evitar isso (o congelar para todos os mundos; quem solta o chunk nao esta provado).
 
 Opcoes comuns: --raiz <repositorio Hoshiestar> (padrao: variavel HOSHIE_RAIZ, ou /home/user/Hoshiestar) para achar
 scripts/run-test-server.sh. --prop acrescenta propriedades da JVM via JAVA_TOOL_OPTIONS (o run-test-server.sh nao tem
@@ -164,11 +174,17 @@ def guardar(copia, saida):
     if os.path.exists(saida):
         shutil.rmtree(saida)
     shutil.copytree(os.path.join(copia, MUNDO), saida, symlinks=True)
+    cl = os.path.join(copia, "console.log")
+    if os.path.isfile(cl):
+        shutil.copyfile(cl, saida.rstrip("/") + ".console.log")
 
 
-def regras(copia):
-    for c in ("gamerule doMobSpawning false", "gamerule doFireTick false", "gamerule doDaylightCycle false",
-              "weather clear 1000000", "difficulty 0"):
+REGRAS_FIXAS = ("gamerule doMobSpawning false", "gamerule doFireTick false", "gamerule doDaylightCycle false",
+                "weather clear 1000000", "difficulty 0")
+
+
+def regras(copia, sem_tick_aleatorio=False):
+    for c in REGRAS_FIXAS + (("gamerule randomTickSpeed 0",) if sem_tick_aleatorio else ()):
         cmd(copia, c)
     time.sleep(3)
 
@@ -204,6 +220,8 @@ def medir(copia, saida, leituras):
 def sub_base(a):
     copia = os.path.abspath(a.copia)
     monta.checar_copia(copia)
+    if a.sem_grade and not os.path.isdir(os.path.join(copia, MUNDO)):
+        sys.exit("ERRO: --sem-grade usa o mundo que ja esta em %s/%s, e ele nao existe" % (copia, MUNDO))
     if not os.path.isdir(os.path.join(copia, MUNDO)):
         # mundo plano novo (mesmos valores do scripts/aplicar-carga-sintetica.sh)
         p = os.path.join(copia, "server.properties")
@@ -218,10 +236,13 @@ def sub_base(a):
         log("server.properties: mundo plano, sem mobs (so as chaves de mundo; nada impresso)")
     ligar(a, copia, a.prop)
     time.sleep(20)
-    regras(copia)
-    r = subprocess.run([sys.executable, "-I", os.path.join(AQUI, "b_monta_paralelo.py"), copia, "--bases", str(a.bases),
-                        "--espaco", str(a.espaco), "--hostil", a.hostil], stdout=subprocess.PIPE,
-                       stderr=subprocess.STDOUT, universal_newlines=True)
+    regras(copia, a.sem_tick_aleatorio)
+    if a.sem_grade:
+        r = subprocess.CompletedProcess([], 0, stdout="grade do Degrau B nao montada (--sem-grade)\n")
+    else:
+        r = subprocess.run([sys.executable, "-I", os.path.join(AQUI, "b_monta_paralelo.py"), copia, "--bases", str(a.bases),
+                            "--espaco", str(a.espaco), "--hostil", a.hostil], stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, universal_newlines=True)
     print(r.stdout)
     if a.esperar_s:
         log("esperando %d s com a montagem ligada (pedido do roteiro)" % a.esperar_s)
@@ -252,6 +273,8 @@ def sub_congelado(a):
     cl = os.path.join(copia, "console.log")
     n = tamanho(cl)
     txt = resposta(copia, "hoshie paralelo congelar %d" % alvo, 5)
+    with open(os.path.abspath(a.saida) + ".congelar.txt", "w") as cf:
+        cf.write(txt)
     linhas = [l for l in txt.splitlines() if "congelar" in l.lower() or "tick" in l.lower()]
     for l in linhas[-3:]:
         log("resposta: " + l[-200:])
@@ -293,6 +316,8 @@ def main():
     p.add_argument("--espaco", type=int, default=64)
     p.add_argument("--hostil", choices=["sim", "nao"], default="sim")
     p.add_argument("--esperar-s", type=int, default=0)
+    p.add_argument("--sem-grade", action="store_true")
+    p.add_argument("--sem-tick-aleatorio", action="store_true")
     p.add_argument("--jar")
     p.add_argument("--prop", action="append", default=[])
     p = sp.add_parser("congelado")

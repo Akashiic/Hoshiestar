@@ -453,6 +453,59 @@ def novo_driver(carga=True):
     return dr
 
 
+class TesteJfrJuntoComAJvm(unittest.TestCase):
+    """Degrau C, passo 2: o JFR liga na linha de comando da JVM (nunca spark; nunca JFR.start com o servidor rodando)."""
+
+    def test_linha_da_opcao(self):
+        o = P8.opcao_jfr_na_jvm("/s/jfr/p8-final.jfr", "800m", "26h")
+        self.assertTrue(o.startswith("-XX:StartFlightRecording=name=p8,settings=default,disk=true,maxsize=800m,maxage=26h,dumponexit=true,"))
+        self.assertIn("filename=/s/jfr/p8-final.jfr", o)
+        self.assertTrue(o.endswith("jdk.ThreadSleep#enabled=false"))
+        self.assertNotIn(" ", o)
+        self.assertIsNone(P8.opcao_jfr_na_jvm("/pasta com espaco/p8.jfr", "800m", "26h"))        # JAVA_TOOL_OPTIONS quebraria
+        self.assertIsNone(P8.opcao_jfr_na_jvm("/a,b/p8.jfr", "800m", "26h"))
+
+    def test_props_levam_a_opcao_e_o_flag_desliga(self):
+        dr = novo_driver()
+        self.assertIn(P8.opcao_jfr_na_jvm(dr.saida + "/jfr/p8-final.jfr", "800m", "26h"), dr.props())
+        self.assertEqual(dr.props()[0], "-Dhoshiestar.orcamento.teste=true")
+        dr.P["jfr_depois"] = True
+        self.assertFalse([p for p in dr.props() if "FlightRecording" in p])
+
+    def test_jfr_inicia_confere_e_nao_inicia(self):
+        dr = novo_driver()
+        chamadas = []
+
+        def jcmd(pid, *a, **k):
+            chamadas.append(a[0])
+            return 0, "Recording 1: name=p8 (running)\n"
+        with mock.patch.object(P8, "jcmd", side_effect=jcmd), mock.patch.object(dr, "pid", return_value=123):
+            dr.jfr_inicia()
+        self.assertEqual(chamadas, ["JFR.check"])
+        self.assertTrue(dr.est["jfr"]["junto_com_a_jvm"])
+        self.assertEqual(dr.est["alertas"], [])
+        chamadas.clear()
+        dr.P.update(jfr_depois=True, jfr_max="800m", jfr_idade="26h")        # o modo antigo continua existindo
+        with mock.patch.object(P8, "jcmd", side_effect=jcmd), mock.patch.object(dr, "pid", return_value=123):
+            dr.jfr_inicia()
+        self.assertEqual(chamadas, ["JFR.start"])
+
+    def test_jfr_que_nao_esta_gravando_vira_alerta(self):
+        dr = novo_driver()
+        with mock.patch.object(P8, "jcmd", return_value=(0, "No available recordings.\n")), mock.patch.object(dr, "pid", return_value=123):
+            dr.jfr_inicia()
+        self.assertEqual(len(dr.est["alertas"]), 1)
+
+    def test_religar_guarda_o_jfr_da_jvm_anterior(self):
+        dr = novo_driver()
+        open(dr.saida + "/jfr/p8-final.jfr", "w").write("antigo")
+        with mock.patch.object(P8.r, "ligar", return_value="sha") as lig, mock.patch.object(dr, "pid", return_value=1), mock.patch.object(dr, "salvar"):
+            dr.ligar("teste")
+        self.assertFalse(os.path.exists(dr.saida + "/jfr/p8-final.jfr"))
+        self.assertEqual(len([f for f in os.listdir(dr.saida + "/jfr") if f.startswith("p8-anterior-")]), 1)
+        self.assertTrue(any("FlightRecording" in p for p in lig.call_args[0][2]))
+
+
 class TesteDriverDaCarga(unittest.TestCase):
     def driver(self, carga=True):
         return novo_driver(carga)
