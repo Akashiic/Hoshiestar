@@ -277,7 +277,7 @@ mudar a classe. Pergunta A2 na §21.
 - **Antes do primeiro tick não há dreno.** Até o fim do primeiro tick, os modos `principal` e `corrigir` tratam o pedido
   de thread de fora como `contar` (ela carrega sozinha, como hoje, e conta). Sem isso, cada pedido de fora no boot
   esperaria o prazo inteiro.
-- Pedido já entregue e ainda não começado pode ser cancelado (como `dropQueuedChunkLoad`); pedido em execução não.
+- Pedido já entregue e ainda não começado pode ser cancelado (como `dropQueuedChunkLoad`, só pedido assíncrono: o síncrono não é largado, decisão 66c); pedido em execução não.
 - **Rebaixar o modo** (comando ou 3 erros, §10) com pedidos na fila: os que estão `na fila` são acordados (passam a
   `desistiu`) e seguem o caminho de hoje pela guarda do B; os `em execução` terminam na principal. O modo efetivo de cada
   mundo é lido de um campo `volatile`.

@@ -113,6 +113,20 @@ public final class TesteRecusasPorta {
             v.igual("fora", Recusas.modoEfetivo(so, rso, 1, "outro")[0], "(efetivo) mundo fora de porta.mundos");
             v.igual("contar", Recusas.modoEfetivo(so, rso, 7, null)[0], "(efetivo) mundo listado por numero");
 
+            // Java 21 (passo 4): a porta ligada recusa ligar quando o pacote 65 esta indisponivel (motivo legivel, nao e "contar")
+            String semJ21 = "j21.ligado: false (interruptor do Java 21 desligado; nenhuma classe 65 e carregada)";
+            v.sim(rso.motivoNaoLiga == null, "(j21) sem o motivo, a porta pode ligar");
+            Recusas.Resultado rj = rso.comNaoLiga(semJ21);
+            e = Recusas.modoEfetivo(so, rj, 1, "Survival");
+            v.sim("desligado".equals(e[0]) && e[1].contains("porta recusa ligar") && e[1].contains("j21.ligado: false"), "(j21) modo efetivo: desligado, com o motivo: " + e[1]);
+            v.igual("desligado", Recusas.modoEfetivo(so, rj, 7, null)[0], "(j21) vale para todo mundo da porta");
+            e = Recusas.modoEfetivo(desligada, Recusas.avaliar(desligada, semVer, semInj, semTerc, semAchado).comNaoLiga(semJ21), 0, null);
+            v.igual("porta.ligado: false", e[1], "(j21) porta desligada no config: o motivo e o do config, nao o do Java 21");
+            v.sim(!rj.modoForteRecusado() && rj.motivosModoForte.isEmpty(), "(j21) nao e recusa de modo forte (os mundos nao ficam em contar: a porta nao liga)");
+            String tj = String.join("\n", ComandoPorta.executar(new String[0], new int[] {1}, new String[] {"survival"}, so, rj, so.raios));
+            v.sim(tj.contains("porta recusa ligar (Java 21): " + semJ21) && tj.contains("j21.ligado: false") && !tj.contains("recusas do boot: nenhuma"),
+                    "(j21) hoshie porta estado mostra o motivo: " + tj);
+
             // raio < 1 e nome inexistente
             ParametrosPorta raio = params(base, "porta:\n  ligado: true\nregioes:\n  raio_por_mundo: 'a:0,b:2,naoexiste:3'\n");
             Recusas.Resultado rr = Recusas.avaliar(raio, semVer, semInj, semTerc, semAchado);

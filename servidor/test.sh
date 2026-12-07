@@ -22,6 +22,9 @@
 #   5. os scripts de teste de cada recurso, src/test/<recurso>/teste-*.bash (chunkmap, parada, vigia,
 #      medidor e os que vierem). Cada um compila (javac 8) e roda as proprias classes no JDK 21 e recebe o
 #      workspace. Modo RAPIDO por padrao: quem aceita a opcao --rapido (menos repeticoes) a recebe;
+#      o recurso j21 (src/test/j21/teste-j21.bash; Degrau C, passo 4) e a etapa do pacote Java 21: compila src/main/java21 com
+#      o javac 21 --release 21 e roda os testes sobre o server.jar final (<workspace>/build/distributions: o build.sh o faz
+#      antes); sem o jar, falha. Exige o javac do JDK 21, nao so o java;
 #      com --completo, roda tudo na dose cheia. A saida de cada um vai para <saida>/<recurso>/.
 # Saida 0 = tudo passou. No fim sai a contagem de falhas.
 #
@@ -46,7 +49,7 @@ OUT="${HOSHIE_SAIDA:-$(mktemp -d)}"
 mkdir -p "$OUT"
 export LC_ALL=C.UTF-8
 
-[[ -x "$J21/bin/java" ]] || { echo "ERRO: JDK 21 nao encontrado em $J21 (defina JAVA21_HOME)" >&2; exit 2; }
+[[ -x "$J21/bin/java" && -x "$J21/bin/javac" ]] || { echo "ERRO: JDK 21 (java e javac) nao encontrado em $J21 (defina JAVA21_HOME)" >&2; exit 2; }
 [[ -x "$J8/bin/javac" ]] || { echo "ERRO: JDK 8 nao encontrado em $J8 (defina JAVA8_HOME)" >&2; exit 2; }
 [[ -d "$W/src/main/java/hoshiestar" ]] || { echo "ERRO: $W nao tem src/main/java/hoshiestar" >&2; exit 2; }
 

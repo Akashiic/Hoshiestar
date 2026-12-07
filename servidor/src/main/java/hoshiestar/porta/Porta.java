@@ -66,7 +66,12 @@ public final class Porta {
     /** Ha modo forte pedido e recusado (ligado no config, mas os mundos ficam em contar)? */
     public static boolean recusado() {
         ParametrosPorta p = params;
-        return LIGADO && p != null && p.pedeModoForte() && recusas.modoForteRecusado();
+        return LIGADO && p != null && ((p.pedeModoForte() && recusas.modoForteRecusado()) || recusas.motivoNaoLiga != null);
+    }
+
+    /** A porta esta ligada no config mas recusa ligar (pacote Java 21 indisponivel)? Entao nenhum gancho dela roda. */
+    public static boolean naoLiga() {
+        return LIGADO && recusas.motivoNaoLiga != null;
     }
 
     public static String linhaDeEstado() {
@@ -77,6 +82,7 @@ public final class Porta {
         List<String> forte = recusas.motivosModoForte;
         return "porta " + (LIGADO ? "ligada" : "desligada") + ", modo padrao " + p.modo + "; leitura "
                 + (LEITURA_LIGADA ? "ligada" : "desligada") + "; gravacao " + (GRAVACAO_LIGADA ? "ligada" : "desligada")
-                + "; nenhum gancho ainda (passo 3)" + (forte.isEmpty() ? "" : "; modo forte recusado: " + forte.size() + " motivo(s)");
+                + "; nenhum gancho ainda (passo 3)" + (forte.isEmpty() ? "" : "; modo forte recusado: " + forte.size() + " motivo(s)")
+                + (naoLiga() ? "; porta recusa ligar: " + recusas.motivoNaoLiga : ""); // Java 21 (passo 4)
     }
 }

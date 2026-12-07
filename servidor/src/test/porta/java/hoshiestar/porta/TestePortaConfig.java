@@ -46,6 +46,7 @@ public final class TestePortaConfig {
         HoshiestarConfig c = HoshiestarConfig.carregar(f);
         v.sim(c.avisos().isEmpty(), "(padroes) arquivo novo sem avisos: " + c.avisos());
         v.sim(!c.porta_ligado && !c.leitura_ligado && !c.gravacao_ligado, "(padroes) tres interruptores desligados");
+        v.sim(!c.j21_ligado, "(padroes) j21.ligado desligado");
         v.igual("contar", c.porta_modo, "(padroes) porta.modo");
         v.igual("", c.porta_mundos, "(padroes) porta.mundos");
         v.igual("", c.porta_modoPorMundo, "(padroes) porta.modo_por_mundo");
@@ -80,11 +81,13 @@ public final class TestePortaConfig {
                 + "  aviso_espera_ms: 250\n  prazo_ms: 7000\n  recuo_s: 10\n  trava_nao_entrega: false\n  aninhado_geracao: contar\n  aninhado_etapa2: erro\n"
                 + "leitura:\n  ligado: true\n  mundos: 'survival'\n  ao_falhar: parar\n"
                 + "gravacao:\n  ligado: true\n  mundos: '0,1'\n  max_falhou: 100\n  prazo_final_s: 5\n"
+                + "j21:\n  ligado: true\n"
                 + "regioes:\n  raio_por_mundo: 'survival:3,smp:2,skyblock:mundo,9:1'\n";
         Files.write(f.toPath(), yml.getBytes(UTF8));
         HoshiestarConfig c = HoshiestarConfig.carregar(f);
         // faltam as outras chaves do arquivo: so confere os valores lidos (avisos de "falta" nao existem: item faltando usa padrao)
         v.sim(c.porta_ligado && c.leitura_ligado && c.gravacao_ligado, "(valido) tres interruptores ligados");
+        v.sim(c.j21_ligado, "(valido) j21.ligado lido (secao j21, chave ligado)");
         v.igual("principal", c.porta_modo, "(valido) porta.modo");
         v.igual("survival,smp,7", c.porta_mundos, "(valido) porta.mundos");
         v.igual(250, c.porta_avisoEsperaMs, "(valido) aviso_espera_ms");

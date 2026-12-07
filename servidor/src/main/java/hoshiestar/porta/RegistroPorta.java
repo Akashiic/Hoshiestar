@@ -15,6 +15,7 @@ import hoshiestar.api.Log;
 import hoshiestar.api.Recursos;
 import hoshiestar.config.HoshiestarConfig;
 import hoshiestar.embutidos.Correcoes;
+import hoshiestar.ponte21.Ponte21;
 
 import java.util.Collections;
 import java.util.Map;
@@ -33,6 +34,9 @@ public final class RegistroPorta {
         // jars de terceiros: a lista revisada nasce vazia (passo 5 a preenche e traz a busca do SHA-256 dos jars)
         Map<String, String> encontrados = Collections.emptyMap();
         Recusas.Resultado r = Recusas.avaliar(p, Revisados.VEREDITOS, Revisados.INJECOES_EXIGIDAS, Revisados.TERCEIROS, encontrados);
+        // Java 21 (passo 4): avaliado UMA vez aqui, sem trava. Porta ligada sem o pacote 65 = a porta recusa ligar, com o motivo.
+        Ponte21.iniciar(cfg.j21_ligado);
+        r = r.comNaoLiga(p.ligado ? Ponte21.motivoDeRecusa() : null);
         Porta.configurar(p, r);
         boolean algo = cfg.porta_ligado || cfg.leitura_ligado || cfg.gravacao_ligado;
         if (algo) {
@@ -41,6 +45,9 @@ public final class RegistroPorta {
             }
             for (String m : r.motivosModoForte) {
                 Log.aviso("porta recusada no boot (os mundos ficam em contar): " + m);
+            }
+            if (r.motivoNaoLiga != null) {
+                Log.aviso("porta recusa ligar (nenhum gancho dela roda): " + r.motivoNaoLiga);
             }
             for (String m : r.motivosRaio) {
                 Log.aviso("porta: " + m);

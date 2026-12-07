@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Akashic <hoshiestar@localhost>
+Date: Mon, 7 Dec 2026 12:00:00 +0000
+Subject: [PATCH 39/39] build: Java 21 package hoshiestar.j21 (bytecode 65)
+ compiled apart by javac 21 and put in the jar after the reobf (task hoshieJ21,
+ src/main/java21/montar.bash); CrucibleCoremodHook: transformer exclusion for
+ the package hoshiestar.j21. (Degrau C step 4, part A)
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01ELhLZyqQiEzMchM8LWRdqV
+---
+diff --git a/build.gradle.kts b/build.gradle.kts
+index cf8d75b3..a150e50a 100644
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -364,4 +364,25 @@ fun generateDeferredLibs(): String =
+         .joinToString(" ") { art ->
+             val id = art.moduleVersion.id
+             "${id.group}:${id.name}:${id.version}:${deferredLibraries["${id.group}:${id.name}"]}"
+-        }
+\ No newline at end of file
++        }
++
++// Hoshiestar start - pacote Java 21 (hoshiestar.j21, bytecode 65; Degrau C, passo 4).
++// Fontes em src/main/java21 (fora do source set do Crucible, entao o javac 8 e o ReobfExceptor nunca as veem). A task
++// hoshieJ21 chama src/main/java21/montar.bash (javac 21 --release 21) e as classes entram no jar so no packageServer,
++// DEPOIS do reobf (o obfuscateJar nunca le classe 65).
++val hoshieJ21Saida = file("build/j21")
++val hoshieJ21 = tasks.register<Exec>("hoshieJ21") {
++    dependsOn(":eclipse:cauldron:compileJava")
++    outputs.upToDateWhen { false }
++    doFirst {
++        val c = project(":eclipse:cauldron")
++        val main = c.extensions.getByType(SourceSetContainer::class.java).getByName("main")
++        environment("J21_CLASSES", main.output.classesDirs.asPath)
++    }
++    commandLine("bash", file("src/main/java21/montar.bash").absolutePath, projectDir.absolutePath, hoshieJ21Saida.absolutePath)
++}
++tasks.named<DelayedJar>("packageServer").configure {
++    dependsOn(hoshieJ21)
++    from(File(hoshieJ21Saida, "classes"))
++}
++// Hoshiestar end
+diff --git a/src/main/java/io/github/crucible/bootstrap/CrucibleCoremodHook.java b/src/main/java/io/github/crucible/bootstrap/CrucibleCoremodHook.java
+index 82bc0803..59424490 100644
+--- a/src/main/java/io/github/crucible/bootstrap/CrucibleCoremodHook.java
++++ b/src/main/java/io/github/crucible/bootstrap/CrucibleCoremodHook.java
+@@ -9,6 +9,10 @@ public class CrucibleCoremodHook {
+     // Too lazy for a coremod
+     public static void coremodHandleLaunch(File mcDir, LaunchClassLoader classLoader, FMLTweaker tweaker) {
+         classLoader.addClassLoaderExclusion("io.github.crucible.bootstrap.");
++        // Hoshiestar start - pacote Java 21 (bytecode 65): nenhum transformador mexe nas classes dele. So ele: a fachada
++        // hoshiestar.ponte21 e 52 e precisa da traducao de nomes do FML como o resto do hoshiestar.* (docs/13, 12.1).
++        classLoader.addTransformerExclusion("hoshiestar.j21.");
++        // Hoshiestar end
+         try {
+             // Ensure our config is loaded way before everything that may need it
+             Class.forName("io.github.crucible.CrucibleConfigs", true, classLoader);

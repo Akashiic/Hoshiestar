@@ -41,10 +41,26 @@ public final class Recusas {
         public final List<String> motivosModoForte;
         /** Motivos de recusa do raio por mundo (cada um deixa aquele mundo em 3). */
         public final List<String> motivosRaio;
+        /**
+         * Motivo pelo qual a porta NAO LIGA (Degrau C, passo 4: o pacote Java 21 esta indisponivel: {@code j21.ligado} desligado,
+         * ou a classe 65 ausente ou que nao carrega). null = a porta pode ligar. Diferente de {@link #motivosModoForte}: aquilo
+         * deixa o mundo em {@code contar}; isto desliga a porta (comportamento original).
+         */
+        public final String motivoNaoLiga;
 
         public Resultado(List<String> motivosModoForte, List<String> motivosRaio) {
+            this(motivosModoForte, motivosRaio, null);
+        }
+
+        public Resultado(List<String> motivosModoForte, List<String> motivosRaio, String motivoNaoLiga) {
             this.motivosModoForte = Collections.unmodifiableList(motivosModoForte);
             this.motivosRaio = Collections.unmodifiableList(motivosRaio);
+            this.motivoNaoLiga = motivoNaoLiga;
+        }
+
+        /** Copia deste resultado com o motivo de "a porta nao liga" (null = nenhum). */
+        public Resultado comNaoLiga(String motivo) {
+            return new Resultado(motivosModoForte, motivosRaio, motivo);
         }
 
         public boolean modoForteRecusado() {
@@ -88,6 +104,9 @@ public final class Recusas {
     public static String[] modoEfetivo(ParametrosPorta p, Resultado r, int dim, String nome) {
         if (!p.ligado) {
             return new String[] {"desligado", "porta.ligado: false"};
+        }
+        if (r.motivoNaoLiga != null) {
+            return new String[] {"desligado", "porta recusa ligar: " + r.motivoNaoLiga};
         }
         if (!ParametrosPorta.vale(p.mundos, dim, nome)) {
             return new String[] {"fora", "mundo fora de porta.mundos"};

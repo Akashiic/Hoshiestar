@@ -413,6 +413,12 @@ public final class HoshiestarConfig extends YamlConfig {
         "Desligado: o codigo original do Crucible nesses pontos."})
     public boolean chunkmap_cache4Seguro = false;
 
+    // ---- Java 21 (Degrau C, passo 4) ----
+    @Comments({"Pacote Java 21 (hoshiestar.j21, bytecode 65): interruptor. false = nenhuma classe 65 e carregada e a porta de",
+        "carga de chunk (que depende dele) recusa ligar, com o motivo em 'hoshie porta estado' e no log do boot.",
+        "Ligado mas com a classe 65 ausente ou que nao carrega (Java anterior ao 21): a porta tambem recusa ligar. Lido so no boot."})
+    public boolean j21_ligado = false;
+
     // ---- porta / leitura / gravacao / regioes (Degrau C, passo 3: so as chaves; nenhum gancho ainda) ----
     @Comments({"Porta de carga de chunk (Degrau C): chave do recurso. false = nenhum gancho roda (comportamento original).",
         "NESTA VERSAO so as chaves, a leitura delas e as recusas existem; a porta em si vem nos passos seguintes.",

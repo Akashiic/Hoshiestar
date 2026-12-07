@@ -44,6 +44,8 @@ public final class ParametrosPorta {
     public final ListaPorMundo leituraMundos;
     public final String leituraAoFalhar;
     public final boolean gravacaoLigada;
+    /** {@code j21.ligado}: interruptor do pacote Java 21 (a porta so liga se ele estiver ligado e a classe 65 carregar). */
+    public final boolean j21Ligado;
     public final ListaPorMundo gravacaoMundos;
     public final int maxFalhou;
     public final int prazoFinalS;
@@ -71,6 +73,7 @@ public final class ParametrosPorta {
         leituraMundos = ListaPorMundo.ler("leitura.mundos", c.leitura_mundos);
         leituraAoFalhar = um(av, "leitura.ao_falhar", c.leitura_aoFalhar, "quarentena", "quarentena", "parar", "original");
         gravacaoLigada = c.gravacao_ligado;
+        j21Ligado = c.j21_ligado;
         gravacaoMundos = ListaPorMundo.ler("gravacao.mundos", c.gravacao_mundos);
         maxFalhou = faixa(av, "gravacao.max_falhou", c.gravacao_maxFalhou, 1, 10000000, 4096);
         prazoFinalS = faixa(av, "gravacao.prazo_final_s", c.gravacao_prazoFinalS, 1, 3600, 30);

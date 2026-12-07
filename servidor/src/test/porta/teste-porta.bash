@@ -64,6 +64,7 @@ FONTES=$( (cd "$W/src/main/java" && find io/github/crucible/util/config -name '*
           ls hoshiestar/regioes/*.java
           ls hoshiestar/orcamento/*.java | grep -v -e GanchosOrcamento -e ComandoOrcamento -e FerramentasMinecraft
           ls hoshiestar/porta/*.java | grep -v -e ComandoPortaJogo -e InjecaoJogo
+          ls hoshiestar/ponte21/*.java
           ls hoshiestar/paralelo/Classificador.java) \
           | sort | sed "s|^|$W/src/main/java/|")
 "$J8/bin/javac" -nowarn -encoding UTF-8 -source 1.8 -target 1.8 -cp "$CP" -d "$OUT/porta-classes" \

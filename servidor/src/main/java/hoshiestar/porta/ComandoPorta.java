@@ -90,7 +90,11 @@ public final class ComandoPorta {
                     + "; gravacao " + (p.gravacaoLigada && ParametrosPorta.vale(p.gravacaoMundos, dims[i], nome) ? "ligada" : "desligada")
                     + "; raio de juncao " + raio);
         }
-        o.add("recusas do boot: " + (r.motivosModoForte.isEmpty() && r.motivosRaio.isEmpty() ? "nenhuma" : ""));
+        o.add("j21.ligado: " + p.j21Ligado + " (pacote Java 21, bytecode 65)");
+        o.add("recusas do boot: " + (r.motivosModoForte.isEmpty() && r.motivosRaio.isEmpty() && r.motivoNaoLiga == null ? "nenhuma" : ""));
+        if (r.motivoNaoLiga != null) {
+            o.add("  porta recusa ligar (Java 21): " + r.motivoNaoLiga);
+        }
         for (String s : r.motivosModoForte) {
             o.add("  " + s);
         }

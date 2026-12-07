@@ -25,8 +25,8 @@
 # bytecode 52, e o Pack200 do ClassPatchManager/genBinPatches so existe no 8; o servidor RODA no Java 21,
 # decisao 51, na leitura proposta "bytecode 52 ate o 1.0", ainda sem aceite do admin) e JDK 17 instalado
 # (o buildSrc do Crucible procura um JDK 17 sozinho), rede para os repositorios maven do Crucible.
-# O servidor/test.sh (rodado no fim, a menos de --sem-testes) roda os testes SO no JDK 21 (JAVA21_HOME, padrao
-# /usr/lib/jvm/java-21-openjdk-amd64): sem ele o build pararia so depois do jar pronto, entao este script avisa antes.
+# O JDK 21 (JAVA21_HOME, padrao /usr/lib/jvm/java-21-openjdk-amd64) e obrigatorio: compila o pacote hoshiestar.j21 (bytecode
+# 65, posto no jar depois do reobf) e o servidor/test.sh (rodado no fim, a menos de --sem-testes) roda os testes SO nele.
 # Nada e editado a mao: os patches entram com "git am" e os arquivos novos sao copiados de servidor/src.
 # Saida: build/distributions/Hoshiestar-1.7.10-<versao>-server.jar dentro do workspace.
 set -euo pipefail
@@ -60,11 +60,11 @@ done
 
 J8="${JAVA8_HOME:-/usr/lib/jvm/java-8-openjdk-amd64}"
 [[ -x "$J8/bin/java" ]] || { echo "ERRO: JDK 8 nao encontrado em $J8 (defina JAVA8_HOME)" >&2; exit 2; }
-# O test.sh (rodado no fim do build) exige o JDK 21: confere ja, para nao descobrir so depois do build.
-if [[ "$TESTES" -eq 1 ]]; then
-  J21="${JAVA21_HOME:-/usr/lib/jvm/java-21-openjdk-amd64}"
-  [[ -x "$J21/bin/java" ]] || { echo "ERRO: JDK 21 nao encontrado em $J21 (o test.sh roda os testes so no 21; defina JAVA21_HOME ou use --sem-testes)" >&2; exit 2; }
-fi
+# JDK 21 (javac): o pacote hoshiestar.j21 (bytecode 65, Degrau C passo 4) e compilado por ele dentro do build (task Gradle
+# hoshieJ21, que chama src/main/java21/montar.bash) e o test.sh roda os testes nele. Confere ja, antes do build.
+J21="${JAVA21_HOME:-/usr/lib/jvm/java-21-openjdk-amd64}"
+[[ -x "$J21/bin/javac" && -x "$J21/bin/java" ]] || { echo "ERRO: JDK 21 (java e javac) nao encontrado em $J21 (o build compila o pacote hoshiestar.j21 com ele; defina JAVA21_HOME)" >&2; exit 2; }
+export JAVA21_HOME="$J21"
 export JAVA_HOME="$J8"
 export LC_ALL=C.UTF-8 LANG=C.UTF-8
 unset _JAVA_OPTIONS
