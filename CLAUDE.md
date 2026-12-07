@@ -12,6 +12,10 @@ Chame pelo nome. O modelo e o esforço já estão no arquivo de cada agente, com
 
 **Escada de esforço (decisão 45):** código de concorrência é escrito pelo Opus 5.5 e o Fable 5.2 revisa e orienta (não escreve horas de código). Se a entrega do Opus for reprovada na revisão, ele refaz com `effort: high`; reprovada de novo, com `effort: xhigh`. Só se for reprovada também no `xhigh` o Fable assume aquela peça. Registre cada subida no `PROGRESSO.md`. Vale também para os planos novos (Degrau C, geração em paralelo): o plano diz Opus para escrever e Fable para revisar, salvo decisão em contrário.
 
+**Quando subir o esforço (decisão 67, admin 2026-12-07, vale a partir do passo 5 do Degrau C):** reprovado por erro de raciocínio de concorrência (corrida, trava, ordem entre threads, caso não previsto), sobe o esforço como acima. Reprovado só por conserto mecânico (teste faltando ou quebrado, texto, ferramenta, mutação sobrevivendo por teste fraco), refaz no mesmo esforço. Registre no `PROGRESSO.md` o motivo de cada escolha (subir ou manter).
+
+**Branches (admin, 2026-12-07):** o push vai para a branch da sessão (`claude/loving-allen-t8iec2`); depois de cada passo aceito, avance também a `claude/modest-lovelace-rx5r81` (a padrão do repositório) para o mesmo commit, só fast-forward.
+
 **Workflows (admin, 2026-12-06):** cada etapa de um workflow usa um agente de `.claude/agents/` e diz o modelo: Haiku coleta, Sonnet implementa e testa, Opus desenha e revisa, Fable só advisor e revisor de concorrência. Até uns 10 agentes por workflow; passar disso só com o motivo dito ao admin. Registre no `PROGRESSO.md` (registro de entregas) o modelo, o esforço e o número de agentes de cada workflow e de cada agente. Ao fim de cada etapa da decisão 51 (Java 21, estudo, plano do Degrau C), mande ao admin um resumo curto e espere o "pode seguir"; o Degrau C só é construído depois de o admin aprovar o plano.
 
 **Economia sem perder qualidade (decisão 60, admin 2026-12-06; vale para todas as sessões):**
