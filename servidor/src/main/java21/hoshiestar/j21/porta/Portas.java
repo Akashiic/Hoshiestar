@@ -51,6 +51,20 @@ public final class Portas {
         return m;
     }
 
+    /**
+     * Tira o mundo da lista (descarga de dimensao; passo 5, pendencia 36g): senao a lista so cresce. Pedido ainda NA_FILA
+     * e acordado (rebaixa o mundo para contar e a thread volta ao caminho de hoje). Qualquer thread.
+     *
+     * @return true se o mundo estava na lista
+     */
+    public boolean removerMundo(PortaMundo m) {
+        boolean tirou = mundos.remove(m);
+        if (tirou) {
+            m.rebaixar(Modo.CONTAR, "mundo descarregado");
+        }
+        return tirou;
+    }
+
     /** Os mundos registrados (foto). */
     public List<PortaMundo> mundos() {
         return List.copyOf(mundos);

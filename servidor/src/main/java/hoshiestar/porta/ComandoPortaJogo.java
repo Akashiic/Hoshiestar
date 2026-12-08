@@ -52,7 +52,36 @@ public final class ComandoPortaJogo {
                 }
                 dims = java.util.Arrays.copyOf(dims, k);
                 nomes = java.util.Arrays.copyOf(nomes, k);
-                for (String s : ComandoPorta.executar(args, dims, nomes, Porta.parametros(), Porta.recusas(), Orcamento.parametros().raios)) {
+                final ComandoPorta.InfoPorta base = GanchosPorta.info();
+                final WorldServer[] mundos = ws;
+                ComandoPorta.InfoPorta info = new ComandoPorta.InfoPorta() {
+                    @Override
+                    public java.util.List<String> estado() {
+                        return base.estado();
+                    }
+
+                    @Override
+                    public java.util.List<String> pilhas(int n) {
+                        return base.pilhas(n);
+                    }
+
+                    @Override
+                    public java.util.List<String> quem(int x, int z) {
+                        // responde em qualquer servidor: alem do registro da porta, diz se o chunk esta no mapa de cada mundo
+                        java.util.List<String> o = new java.util.ArrayList<String>(base.quem(x, z));
+                        for (int i = 0; mundos != null && i < mundos.length; i++) {
+                            WorldServer w = mundos[i];
+                            if (w == null || w.provider == null || w.theChunkProviderServer == null) {
+                                continue;
+                            }
+                            boolean carregado = w.theChunkProviderServer.loadedChunkHashMap_KC != null
+                                    && w.theChunkProviderServer.loadedChunkHashMap_KC.rawThermos().get(x, z) != null;
+                            o.add("  mundo " + w.provider.dimensionId + ": chunk (" + x + ", " + z + ") " + (carregado ? "esta no mapa" : "nao esta no mapa"));
+                        }
+                        return o;
+                    }
+                };
+                for (String s : ComandoPorta.executar(args, dims, nomes, Porta.parametros(), Porta.recusas(), Orcamento.parametros().raios, info)) {
                     quem.sendMessage(s);
                 }
             }

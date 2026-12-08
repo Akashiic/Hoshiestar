@@ -29,7 +29,7 @@ rm -rf "$OUT/classes21" "$OUT/teste" "$OUT/trabalho" "$OUT/cj8-8" "$OUT/ponte"; 
 
 # 1. as fontes 65 compilam do jeito do build (javac 21 --release 21, classpath so com a fachada 52) e o JDK 8 as recusa
 "$J8/bin/javac" -nowarn -encoding UTF-8 -source 1.8 -target 1.8 -d "$OUT/ponte" \
-  "$W/src/main/java/hoshiestar/ponte21/Sonda21.java" "$W/src/main/java/hoshiestar/ponte21/Ponte21.java"
+  $(ls "$W"/src/main/java/hoshiestar/ponte21/*.java)
 "$J21/bin/javac" --release 21 -proc:none -encoding UTF-8 -Xlint:all -Werror -cp "$OUT/ponte" -d "$OUT/classes21" \
   $(find "$W/src/main/java21" -name '*.java' | sort)
 n=0

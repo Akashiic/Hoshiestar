@@ -19,6 +19,7 @@
 #
 # Variaveis: JAVA8_HOME (javac que compila a fachada ponte21, bytecode 52), JAVA21_HOME, HOSHIE_SAIDA (pasta de trabalho;
 # padrao: uma pasta temporaria nova), HOSHIE_TEMPO_BATERIA (segundos, padrao 420).
+import glob
 import os
 import shutil
 import subprocess
@@ -118,9 +119,9 @@ M = {
                                                 'rebaixar corrigir->principal ja acorda a fila (so contar deve acordar)', 'rebaixamento acorda so quando vai a contar'),
     'modo_pode_subir': ([('Modo.java', "return novo.ordinal() <= ordinal();", "return true;")],
                         'o modo pode subir em execucao (contar -> principal): o rebaixamento deixa de ser so para baixo', 'I10 o modo so desce'),
-    'cancelar_nao_cancela': ([(MUNDO, "if (!p.sincrona && p.x == x && p.z == z && p.tirarDaFila(Pedido.CANCELADO)) {", "if (false) {")],
+    'cancelar_nao_cancela': ([(MUNDO, "if (!p.sincrona && p.x == x && p.z == z && p.runnable == runnable && p.tirarDaFila(Pedido.CANCELADO)) {", "if (false) {")],
                              'cancelar nao cancela nada (o pedido na fila e carregado mesmo assim)', 'cancelamento antes do comeco'),
-    'cancelar_acorda_errado': ([(MUNDO, "if (!p.sincrona && p.x == x && p.z == z && p.tirarDaFila(Pedido.CANCELADO)) {", "if (!p.sincrona && p.x == x && p.tirarDaFila(Pedido.CANCELADO)) {")],
+    'cancelar_acorda_errado': ([(MUNDO, "if (!p.sincrona && p.x == x && p.z == z && p.runnable == runnable && p.tirarDaFila(Pedido.CANCELADO)) {", "if (!p.sincrona && p.x == x && p.runnable == runnable && p.tirarDaFila(Pedido.CANCELADO)) {")],
                                'cancelar ignora o z: cancela os pedidos de toda a coluna x', 'cancelamento so da coordenada'),
     'espera_nao_acordada_no_cancelamento': ([(PEDIDO, "estado.compareAndSet(NA_FILA, motivo)) {\n            fim.countDown();", "estado.compareAndSet(NA_FILA, motivo)) {\n            if (motivo == CANCELADO) {\n                return true;\n            }\n            fim.countDown();")],
                                             'o cancelamento muda o estado mas nao acorda quem espera', 'cancelamento acorda quem espera'),
@@ -175,8 +176,15 @@ M = {
                                            'publicar troca a entrada em transito (ou pronta) de OUTRA thread', 'I3 / cruzado'),
     'y31_drenar_synchronized': ([(MUNDO, "    public int drenar() {", "    public synchronized int drenar() {")],
                                 'drenar() e metodo synchronized (sem monitorenter no bytecode): segura o monitor do mundo ao chamar o jogo', 'I1 sem trava nossa (metodo synchronized)'),
-    'cancelar_cancela_sincrono': ([(MUNDO, "if (!p.sincrona && p.x == x && p.z == z && p.tirarDaFila(Pedido.CANCELADO)) {", "if (p.x == x && p.z == z && p.tirarDaFila(Pedido.CANCELADO)) {")],
+    'cancelar_cancela_sincrono': ([(MUNDO, "if (!p.sincrona && p.x == x && p.z == z && p.runnable == runnable && p.tirarDaFila(Pedido.CANCELADO)) {", "if (p.x == x && p.z == z && p.runnable == runnable && p.tirarDaFila(Pedido.CANCELADO)) {")],
                                   'cancelar larga tambem o pedido sincrono (quem precisa do chunk recebe null)', 'cancelamento so do assincrono'),
+    # ---- passo 5, pendencia 36g
+    'cancelar_ignora_runnable': ([(MUNDO, "if (!p.sincrona && p.x == x && p.z == z && p.runnable == runnable && p.tirarDaFila(Pedido.CANCELADO)) {", "if (!p.sincrona && p.x == x && p.z == z && p.tirarDaFila(Pedido.CANCELADO)) {")],
+                                 'cancelar larga o pedido assincrono de outra thread com outro Runnable na mesma coordenada (dropQueuedChunkLoad so larga o Runnable informado)', 'cancelamento so do Runnable informado'),
+    'remover_mundo_nao_remove': ([(PORTAS, "boolean tirou = mundos.remove(m);", "boolean tirou = mundos.contains(m);")],
+                                 'removerMundo diz que tirou mas o mundo fica na lista (a lista so cresce)', 'lista de mundos nao cresce'),
+    'remover_mundo_nao_acorda': ([(PORTAS, "            m.rebaixar(Modo.CONTAR, \"mundo descarregado\");\n", "")],
+                                 'removerMundo nao acorda o pedido que esperava no mundo descarregado', 'toda espera acaba'),
     'original_direto_nao_contado': ([(MUNDO, "                cont.somar(Contador.ORIGINAL_DIRETO_FORA_DA_PRINCIPAL);\n", "")],
                                     'a carga por originalLoadChunk direto fora da principal nao entra no contador', 'contagem do modo contar'),
 }
@@ -263,7 +271,7 @@ def main():
     os.makedirs(os.path.join(base, 'teste'))
     # ponte (fachada, bytecode 52), nucleo original e testes: compilados uma vez
     c = subprocess.run([os.path.join(j8, 'bin/javac'), '-nowarn', '-encoding', 'UTF-8', '-source', '1.8', '-target', '1.8', '-d', os.path.join(base, 'ponte'),
-                        os.path.join(w, 'src/main/java/hoshiestar/ponte21/Sonda21.java'), os.path.join(w, 'src/main/java/hoshiestar/ponte21/Ponte21.java')],
+                        *sorted(glob.glob(os.path.join(w, 'src/main/java/hoshiestar/ponte21/*.java')))],
                        capture_output=True, text=True, env=env)
     if c.returncode != 0:
         sys.exit('ERRO: ponte21 nao compilou: ' + c.stderr[-300:])

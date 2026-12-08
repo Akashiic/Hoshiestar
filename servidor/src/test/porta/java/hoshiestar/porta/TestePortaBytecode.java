@@ -116,7 +116,7 @@ public final class TestePortaBytecode {
                 continue;
             }
             for (File f : fs) {
-                if (!f.getName().endsWith(".class") || f.getName().startsWith("ComandoPortaJogo") || f.getName().startsWith("InjecaoJogo") || f.getName().startsWith("Teste")) {
+                if (!f.getName().endsWith(".class") || f.getName().startsWith("ComandoPortaJogo") || f.getName().startsWith("InjecaoJogo") || f.getName().startsWith("JogoPortaMc") || f.getName().startsWith("Teste")) {
                     continue;
                 }
                 vistas++;

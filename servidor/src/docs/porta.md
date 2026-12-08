@@ -62,7 +62,7 @@ Motivo no log e em `hoshie porta estado`; o mundo afetado fica em `contar`:
 ## 4. Comando `hoshie porta`
 
 `estado` (padrão): chaves efetivas, modo efetivo por mundo com o motivo, raio por mundo, recusas, nomes sem mundo.
-`pilhas` e `quem`: "ainda não implementado (passo 5)"; `modo`: passo 6; `injetar`: ferramentas de teste do passo 2 (seção 7; só com `-Dhoshiestar.porta.teste=true`, senão responde "nao existe").
+`pilhas [n]` e `quem <x> <z>` (passo 5): amostras de pilha e quem pede ou carrega o chunk (sem porta ativa: "sem porta ativa"); `modo`: passo 6; `injetar`: ferramentas de teste do passo 2 (seção 7; só com `-Dhoshiestar.porta.teste=true`, senão responde "nao existe").
 
 ## 5. Testes
 
@@ -75,7 +75,23 @@ com e sem `-Dhoshiestar.porta.teste=true`): regras de gravação (por mundo e ch
 comando que só anota, e a coreografia das threads com uma "carga" falsa que nunca volta (a principal sai no prazo do `tryLock` e
 do `Future.get`; o vigia interrompe a thread de fora). Desligado: tudo recusado e o gancho de gravação nem conta.
 
+Passo 5 (rodada 2), no mesmo script: `TesteGanchosPorta` (modos `normal`, `sem21` e `desligado`: com `porta.ligado: false` nenhum gancho
+cria mundo, conta erro ou carrega a fachada, mesmo sem a guarda de quem chama); `TesteFachadaPorta` (fachada e núcleo reais, modo
+`principal`: tradução do bilhete com `releia` e `ENTREGUE`, erro do jogo chegando a quem pediu, identidade de thread, descarga de
+mundo, corrida de criação); `TesteInvolucroJogo` e `TesteEtapa2Real` (CPS, CW e `callStage2` reais do build: entrada, releitura I14,
+`finally`, ordem dos ganchos); `TesteBytecodeGanchos` (forma R14 inteira: `astore*`, retornos, `athrow`, tabela de exceções e locals
+de `originalLoadChunk`, `safeLoadChunk`, `unloadQueuedChunks` e `ACL.loadChunk`; nenhuma referência nossa além de `Porta.LIGADO`,
+`Porta.naoLiga()` e `GanchosPorta` void; cada chamada de gancho com a sua guarda). Mutações a mão: 10 de bytecode (`MutaBytecode`),
+2 do I14 (`mutacao-i14.bash`) e 11 da fachada, da identidade, do Unload, do desligado e do `callStage2` (`mutacao-fachada.bash`).
+
 ## 6. Não verificado
+
+Passo 5: forma final do bytecode de CPS e ACL no jar (binpatch sobre o vanilla ofuscado) com DragonAPI e Hodgepodge aplicados; fachada
+no classloader real; `hoshie porta quem 0 0` em servidor; registro do ouvinte de `WorldEvent.Unload` no `EVENT_BUS` fora da carga de
+mods (o Forge pode logar um ERROR "Unable to determine registrant mod"; registrar no boot é do passo 6); `JogoPortaMc.guardaB` e
+`carregarNaPrincipal` (a carga de um `CW.loadChunk(x, z, false)` entregue ao dreno viraria geração: tratar no passo 6).
+`chunkExists` roda duas vezes por pedido assíncrono (uma na guarda do involucro, outra no original). Os ramos de descarga recusados
+(evento cancelado, chunk mantido por atividade) não registram o motivo (plano §5, caminho 4): fica para o passo 6 ou 7.
 
 Nome do mundo em jogo (produção); momento do aviso de nome inexistente com mundos que carregam tarde; faixas finais dos números; teto do raio; raio 1 e 2 com o paralelo ligado.
 Precisa de revisão do `revisor-concorrencia` (mapa que o Degrau B lê e suspensão que alimenta a G2).

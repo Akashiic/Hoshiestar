@@ -70,6 +70,9 @@ final class TesteRevisao {
         paradaSegundaChamada();
         publicarNaoTrocaDeOutra();
         pedidoAssincronoDeFora();
+        // passo 5 (pendencia 36g)
+        cancelarDistingueRunnable();
+        removerMundoTiraDaLista();
     }
 
     /**
@@ -864,5 +867,66 @@ final class TesteRevisao {
         checar("cancelar so larga pedido assincrono (o sincrono segue e e carregado); pedido assincrono de fora e entregue", ok,
                 "naFila=" + naFila + " cancelar(sinc)=" + cancSinc + " cancelar(assinc)=" + cancAssinc + " " + c.porta.contadores().foto());
         p.parar = true;
+    }
+
+    /**
+     * Passo 5, pendencia 36g: {@code cancelar(x, z, runnable)} larga so o pedido cujo Runnable e esse mesmo objeto (como
+     * {@code dropQueuedChunkLoad(world, x, z, runnable)}); outro pedido da mesma coordenada, de outra thread e com outro
+     * Runnable, fica na fila. {@code cancelar(x, z)} (Runnable null) so casa com pedido sem Runnable.
+     */
+    static void cancelarDistingueRunnable() throws InterruptedException {
+        TesteNucleoPorta.Ctx c = new TesteNucleoPorta.Ctx(Modo.PRINCIPAL, params(5000, 60_000, 60_000, false));
+        c.portas.fimDoPrimeiroTick();
+        Object r1 = new Object();
+        Object r2 = new Object();
+        AtomicReference<Bilhete> b1 = new AtomicReference<>();
+        AtomicReference<Bilhete> b2 = new AtomicReference<>();
+        Thread t1 = fora("fora-r1", () -> b1.set(c.porta.entrada(330, 1, false, r1)));
+        Thread t2 = fora("fora-r2", () -> b2.set(c.porta.entrada(330, 1, false, r2)));
+        boolean naFila = esperarAte(() -> c.porta.tamanhoFila() == 2, 3000);
+        int outro = c.porta.cancelar(330, 1, new Object());   // Runnable que ninguem pediu
+        int nulo = c.porta.cancelar(330, 1);                  // Runnable null: so pedido sem Runnable
+        int coordErrada = c.porta.cancelar(330, 2, r2);       // coordenada errada
+        boolean intactos = c.porta.tamanhoFila() == 2 && b1.get() == null && b2.get() == null;
+        int so2 = c.porta.cancelar(330, 1, r2);
+        t2.join(3000);
+        boolean r2Cancelado = !t2.isAlive() && b2.get() != null && b2.get().acao() == Bilhete.Acao.CANCELADO;
+        boolean r1Ficou = t1.isAlive() && b1.get() == null && c.porta.tamanhoFila() == 1;
+        int so1 = c.porta.cancelar(330, 1, r1);
+        t1.join(3000);
+        boolean ok = naFila && outro == 0 && nulo == 0 && coordErrada == 0 && intactos && so2 == 1 && r2Cancelado && r1Ficou && so1 == 1
+                && !t1.isAlive() && b1.get() != null && b1.get().acao() == Bilhete.Acao.CANCELADO
+                && c.c(Contador.CANCELADOS) == 2 && c.porta.tamanhoFila() == 0;
+        checar("cancelar(x, z, runnable) larga so o pedido assincrono com esse Runnable (identidade); outro Runnable, null e coordenada errada nao cancelam", ok,
+                "outro=" + outro + " nulo=" + nulo + " coordErrada=" + coordErrada + " so2=" + so2 + " r1Ficou=" + r1Ficou + " so1=" + so1 + " " + c.porta.contadores().foto());
+    }
+
+    /**
+     * Passo 5, pendencia 36g: {@code Portas.removerMundo} tira o mundo da lista (descarga de dimensao), duas vezes nao tira de
+     * novo, e acorda o pedido que esperava nele (volta pela guarda do B, relendo o mapa). 2000 mundos criados e descarregados
+     * deixam a lista como estava (a lista nao so cresce).
+     */
+    static void removerMundoTiraDaLista() throws InterruptedException {
+        TesteNucleoPorta.Ctx c = new TesteNucleoPorta.Ctx(Modo.PRINCIPAL, params(5000, 60_000, 60_000, false));
+        c.portas.fimDoPrimeiroTick();
+        PortaMundo extra = c.portas.novoMundo("extra", Modo.CONTAR, params(5000, 60_000, 60_000, false), () -> { }, (x, z) -> null);
+        boolean dois = c.portas.mundos().size() == 2;
+        AtomicReference<Bilhete> b = new AtomicReference<>();
+        Thread t = fora("fora-espera-mundo", () -> b.set(c.porta.entrada(340, 1, true, null)));
+        boolean naFila = esperarAte(() -> c.porta.tamanhoFila() == 1, 3000);
+        boolean tirou = c.portas.removerMundo(c.porta);
+        t.join(3000);
+        boolean acordou = !t.isAlive() && b.get() != null && b.get().acao() == Bilhete.Acao.EXECUTAR && b.get().releiaMapa()
+                && c.e(Executa.VOLTA_REBAIXOU) == 1 && c.guarda.passagens.get() == 1;
+        c.porta.saida(b.get());
+        boolean umaVez = !c.portas.removerMundo(c.porta) && c.portas.mundos().size() == 1 && c.portas.mundos().get(0) == extra;
+        for (int i = 0; i < 2000; i++) {
+            PortaMundo m = c.portas.novoMundo("d" + i, Modo.CONTAR, params(5000, 60_000, 60_000, false), () -> { }, (x, z) -> null);
+            c.portas.removerMundo(m);
+        }
+        boolean naoCresce = c.portas.mundos().size() == 1;
+        checar("Portas.removerMundo: tira o mundo, so uma vez, acorda quem esperava (releia o mapa) e a lista nao cresce com 2000 descargas",
+                dois && naFila && tirou && acordou && umaVez && naoCresce,
+                "dois=" + dois + " naFila=" + naFila + " tirou=" + tirou + " acordou=" + acordou + " umaVez=" + umaVez + " naoCresce=" + naoCresce);
     }
 }

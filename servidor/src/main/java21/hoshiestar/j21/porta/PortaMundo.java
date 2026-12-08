@@ -108,6 +108,15 @@ public final class PortaMundo {
      * @throws ErroAninhado no corrigir, pedido aninhado na geracao (ou na etapa 2 com {@code aninhado_etapa2: erro})
      */
     public Bilhete entrada(int x, int z, boolean sincrona) {
+        return entrada(x, z, sincrona, null);
+    }
+
+    /**
+     * Como {@link #entrada(int, int, boolean)}, com o {@code Runnable} do pedido assincrono (null no sincrono). Se o pedido
+     * for entregue ao dreno, o {@code Runnable} fica no {@link Pedido}: {@link #cancelar(int, int, Object)} so larga o
+     * pedido cujo {@code Runnable} e este mesmo objeto (passo 5, pendencia 36g).
+     */
+    public Bilhete entrada(int x, int z, boolean sincrona, Object runnable) {
         cont.somar(Contador.PEDIDOS);
         PilhaThread pt = portas.pilha();
         Bilhete b;
@@ -118,7 +127,7 @@ public final class PortaMundo {
             return seguirPorErro(ex, "entrada (" + x + ", " + z + ")");
         }
         if (b == ENTREGAR) {
-            return entregarEEsperar(x, z, sincrona, pt);
+            return entregarEEsperar(x, z, sincrona, runnable, pt);
         }
         if (b == PASSAR_GUARDA_TRAVA) {
             return voltar(x, z, sincrona, pt, Executa.TRAVA);
@@ -324,9 +333,9 @@ public final class PortaMundo {
     // Espera da thread de fora pela principal (§3.3)
     // =====================================================================================================================
 
-    private Bilhete entregarEEsperar(int x, int z, boolean sincrona, PilhaThread pt) {
+    private Bilhete entregarEEsperar(int x, int z, boolean sincrona, Object runnable, PilhaThread pt) {
         Thread eu = Thread.currentThread();
-        Pedido p = new Pedido(x, z, eu, sincrona);
+        Pedido p = new Pedido(x, z, eu, sincrona, runnable);
         long t0 = System.nanoTime();
         fila.offer(p);
         cont.somar(Contador.ENTREGUES);
@@ -529,22 +538,30 @@ public final class PortaMundo {
     }
 
     /**
-     * Cancela os pedidos ASSINCRONOS de (x, z) ainda NA_FILA (como {@code dropQueuedChunkLoad}, que so larga carga
-     * assincrona). Pedido sincrono nunca e cancelado (quem pediu precisa do chunk; hoje a carga sincrona nao tem como ser
-     * largada). Pedido EM_EXECUCAO nao e cancelado. Qualquer thread. A thread que esperava recebe CANCELADO.
+     * Cancela os pedidos ASSINCRONOS de (x, z) ainda NA_FILA cujo {@code Runnable} e {@code runnable} (identidade), como
+     * {@code dropQueuedChunkLoad(world, x, z, runnable)}: o fork so tira da tarefa o {@code Runnable} informado
+     * ({@code ChunkIOExecutor.java:20-22}, {@code AsynchronousExecutor.drop} 266-282), nunca o de outro pedido da mesma
+     * coordenada. Pedido sincrono nunca e cancelado (quem pediu precisa do chunk; hoje a carga sincrona nao tem como ser
+     * largada). Pedido EM_EXECUCAO nao e cancelado. Qualquer thread. A thread que esperava recebe CANCELADO. {@code runnable}
+     * null casa so com pedido assincrono registrado sem {@code Runnable} (forma usada pelos testes do nucleo).
      *
      * @return quantos cancelou
      */
-    public int cancelar(int x, int z) {
+    public int cancelar(int x, int z, Object runnable) {
         int n = 0;
         for (Pedido p : fila) {
-            if (!p.sincrona && p.x == x && p.z == z && p.tirarDaFila(Pedido.CANCELADO)) {
+            if (!p.sincrona && p.x == x && p.z == z && p.runnable == runnable && p.tirarDaFila(Pedido.CANCELADO)) {
                 cont.somar(Contador.CANCELADOS);
                 fila.remove(p);
                 n++;
             }
         }
         return n;
+    }
+
+    /** {@link #cancelar(int, int, Object)} com {@code runnable} null (pedido assincrono sem {@code Runnable}). */
+    public int cancelar(int x, int z) {
+        return cancelar(x, z, null);
     }
 
     /**

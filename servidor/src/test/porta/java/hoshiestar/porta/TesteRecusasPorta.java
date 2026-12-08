@@ -145,8 +145,8 @@ public final class TesteRecusasPorta {
             v.sim(t.contains("raio de juncao 3"), "(comando) estado mostra o raio por mundo");
             String t2 = String.join("\n", ComandoPorta.executar(new String[] {"estado"}, new int[] {0}, new String[] {"x"}, raio, rr, raio.raios));
             v.sim(t2.contains("RECUSADO") && t2.contains("menor que 1") && t2.contains("nome ainda sem mundo"), "(comando) estado mostra recusa do raio e nome sem mundo: " + t2);
-            v.sim(String.join("\n", ComandoPorta.executar(new String[] {"pilhas"}, null, null, principal, rcmd, null)).contains("passo 5"), "(comando) pilhas: ainda nao implementado (passo 5)");
-            v.sim(String.join("\n", ComandoPorta.executar(new String[] {"quem", "0", "0"}, null, null, principal, rcmd, null)).contains("passo 5"), "(comando) quem: passo 5");
+            v.sim(String.join("\n", ComandoPorta.executar(new String[] {"pilhas"}, null, null, principal, rcmd, null)).contains("sem porta ativa"), "(comando) pilhas: sem porta ativa");
+            v.sim(String.join("\n", ComandoPorta.executar(new String[] {"quem", "0", "0"}, null, null, principal, rcmd, null)).contains("sem porta ativa"), "(comando) quem: sem porta ativa");
             v.sim(String.join("\n", ComandoPorta.executar(new String[] {"modo", "contar"}, null, null, principal, rcmd, null)).contains("passo 6"), "(comando) modo: passo 6");
             v.sim(String.join("\n", ComandoPorta.executar(new String[] {"lixo"}, null, null, principal, rcmd, null)).startsWith("uso:"), "(comando) subcomando desconhecido: uso");
             v.sim(ComandoPorta.executar(new String[0], null, null, null, null, null)[0].contains("ainda nao lidas"), "(comando) sem chaves lidas: avisa");

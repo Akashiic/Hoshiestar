@@ -50,13 +50,19 @@ public final class Pedido {
     public final Thread quem;
     /** Pedido sincrono (a thread precisa do chunk agora). So o assincrono pode ser cancelado ({@link PortaMundo#cancelar}). */
     public final boolean sincrona;
+    /**
+     * O {@code Runnable} do pedido assincrono (o que {@code dropQueuedChunkLoad} larga), comparado por identidade em
+     * {@link PortaMundo#cancelar(int, int, Object)}; null no pedido sincrono e quando quem pediu nao o informou.
+     */
+    public final Object runnable;
 
     private final AtomicInteger estado = new AtomicInteger(NA_FILA);
     private final CountDownLatch fim = new CountDownLatch(1);
     private Object resultado;
     private Throwable erro;
 
-    Pedido(int x, int z, Thread quem, boolean sincrona) {
+    Pedido(int x, int z, Thread quem, boolean sincrona, Object runnable) {
+        this.runnable = runnable;
         this.x = x;
         this.z = z;
         this.quem = quem;

@@ -17,8 +17,8 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Estado da porta de carga de chunk (Degrau C). No passo 3 so ha as chaves gerais ({@code static final}, lidas uma vez do
- * hoshiestar.yml), as chaves lidas e as recusas do boot; nenhum gancho existe ainda. Desligado (padrao) = comportamento
+ * Estado da porta de carga de chunk (Degrau C): as chaves gerais ({@code static final}, lidas uma vez do hoshiestar.yml), as
+ * chaves lidas e as recusas do boot. Os ganchos (passo 5) ficam em {@link GanchosPorta}. Desligado (padrao) = comportamento
  * original. Nao cita o Minecraft nem o Bukkit.
  */
 public final class Porta {
@@ -32,6 +32,8 @@ public final class Porta {
     /** {@code gravacao.ligado}, lido uma vez. false = nenhum gancho do conserto de gravacao roda. */
     public static final boolean GRAVACAO_LIGADA = lerLigado(2);
 
+    /** O registro do boot ja rodou ({@link #configurar})? Antes dele a porta NAO liga (pendencia 36b: falha fechada). */
+    private static volatile boolean registrado;
     private static volatile ParametrosPorta params;
     private static volatile Recusas.Resultado recusas = new Recusas.Resultado(
             Collections.singletonList("recusas do boot nao avaliadas: o registro da porta nao rodou"), Collections.<String>emptyList());
@@ -52,6 +54,7 @@ public final class Porta {
     public static void configurar(ParametrosPorta p, Recusas.Resultado r) {
         recusas = r;
         params = p;
+        registrado = true; // por ultimo: quem le naoLiga() depois ve recusas e params ja escritos
     }
 
     /** As chaves lidas, ou null se o registro nao rodou. */
@@ -69,9 +72,22 @@ public final class Porta {
         return LIGADO && p != null && ((p.pedeModoForte() && recusas.modoForteRecusado()) || recusas.motivoNaoLiga != null);
     }
 
-    /** A porta esta ligada no config mas recusa ligar (pacote Java 21 indisponivel)? Entao nenhum gancho dela roda. */
+    /**
+     * A porta esta ligada no config mas NAO liga? Entao nenhum gancho dela roda. Dois casos: o pacote Java 21 esta
+     * indisponivel ({@code Recusas.motivoNaoLiga}), ou o registro do boot ({@link RegistroPorta#registrar}) ainda nao rodou
+     * (pendencia 36b do passo 4: antes do registro a resposta era "liga", falha aberta; agora e "nao liga" ate o registro
+     * avaliar). Todo gancho checa isto, nao so {@link #LIGADO}.
+     */
     public static boolean naoLiga() {
-        return LIGADO && recusas.motivoNaoLiga != null;
+        return LIGADO && (!registrado || recusas.motivoNaoLiga != null);
+    }
+
+    /** Por que nao liga (null se liga ou se a porta esta desligada no config). */
+    public static String motivoNaoLiga() {
+        if (!LIGADO) {
+            return null;
+        }
+        return !registrado ? "o registro do boot da porta ainda nao rodou" : recusas.motivoNaoLiga;
     }
 
     public static String linhaDeEstado() {
@@ -82,7 +98,8 @@ public final class Porta {
         List<String> forte = recusas.motivosModoForte;
         return "porta " + (LIGADO ? "ligada" : "desligada") + ", modo padrao " + p.modo + "; leitura "
                 + (LEITURA_LIGADA ? "ligada" : "desligada") + "; gravacao " + (GRAVACAO_LIGADA ? "ligada" : "desligada")
-                + "; nenhum gancho ainda (passo 3)" + (forte.isEmpty() ? "" : "; modo forte recusado: " + forte.size() + " motivo(s)")
-                + (naoLiga() ? "; porta recusa ligar: " + recusas.motivoNaoLiga : ""); // Java 21 (passo 4)
+                + "; ganchos do passo 5 (so o modo contar roda: registram e contam, nada muda no jogo)"
+                + (forte.isEmpty() ? "" : "; modo forte recusado: " + forte.size() + " motivo(s)")
+                + (naoLiga() ? "; porta recusa ligar: " + motivoNaoLiga() : ""); // Java 21 (passo 4)
     }
 }
